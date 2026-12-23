@@ -1,58 +1,137 @@
 import httpStatus from "http-status";
-import {User} from"../models/user.model.js";
-import bcrypt,{hash} from "bcrypt";
-import crypto from "crypto";
+import { User } from "../models/user.model.js";
+import bcrypt from "bcrypt";
+import jwt from "jsonwebtoken";
 
-const login = async (req ,res) =>{
-    const{username, password} = req.body;
-    if(!username || !password){
-        return res.status(400).json({message: "Username and password are required"});
+const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key-change-in-production";
+
+const login = async (req, res) => {
+    const { username, password } = req.body;
+    
+    if (!username || !password) {
+        return res.status(400).json({ message: "Username and password are required" });
     }
-    try{
-        const user = await User.findOne({username});
-        if(!user){
-            return res.status(httpStatus.NOT_FOUND).json({message: "User not found"});
+    
+    try {
+        const user = await User.findOne({ username });
+        if (!user) {
+            return res.status(httpStatus.NOT_FOUND).json({ message: "User not found" });
         }
-        const isPasswordValid = await bcrypt.compare(password , user.password);
-        if(isPasswordValid){
-            let token = crypto.randomBytes(20).toString("hex");
+        
+        const isPasswordValid = await bcrypt.compare(password, user.password);
+        if (isPasswordValid) {
+            // Generate JWT token
+            const token = jwt.sign(
+                { 
+                    userId: user._id,
+                    username: user.username,
+                    name: user.name
+                },
+                JWT_SECRET,
+                { expiresIn: '7d' }
+            );
 
-            user.token = token;
-            await user.save();
-            return res.status(httpStatus.OK).json({token: token});
+            return res.status(httpStatus.OK).json({ 
+                token: token,
+                user: {
+                    username: user.username,
+                    name: user.name
+                }
+            });
         } else {
-            return res.status(httpStatus.UNAUTHORIZED).json({message: "Invalid credentials"});
+            return res.status(httpStatus.UNAUTHORIZED).json({ message: "Invalid credentials" });
         }
 
-    }catch(e){
-        return res.status(500).json({message: `Something went wrong ${e.message}`});
-
+    } catch (e) {
+        return res.status(500).json({ message: `Something went wrong ${e.message}` });
     }
-}
+};
 
-const register = async (req , res )=>{
-    const {name, username , password} = req.body;
+const register = async (req, res) => {
+    const { name, username, password } = req.body;
 
-    try{
-        const existingUser = await User.findOne({username});
-        if(existingUser){
-            return res.status(httpStatus.FOUND).json({message: "User already exists"});
-
+    try {
+        const existingUser = await User.findOne({ username });
+        if (existingUser) {
+            return res.status(httpStatus.FOUND).json({ message: "User already exists" });
         }
-        const hashedPassword = await bcrypt.hash(password ,10);
+        
+        const hashedPassword = await bcrypt.hash(password, 10);
 
         const newUser = new User({
-            name : name ,
-            username : username ,
-            password: hashedPassword 
+            name: name,
+            username: username,
+            password: hashedPassword
         });
 
         await newUser.save();
-        res.status(httpStatus.CREATED).json({message: "User registered successfully"});
+        res.status(httpStatus.CREATED).json({ message: "User registered successfully" });
 
-    } catch(e){
-        res.status(500).json({message: `Something went wrong ${e.message}`});
+    } catch (e) {
+        res.status(500).json({ message: `Something went wrong ${e.message}` });
     }
-}
+};
 
-export {login , register}
+const addToActivity = async (req, res) => {
+    try {
+        const { meetingCode } = req.body;
+        const userId = req.user.userId; // From JWT middleware
+        
+        const user = await User.findById(userId);
+        if (!user) {
+            return res.status(404).json({ 
+                success: false,
+                message: "User not found" 
+            });
+        }
+
+        // Add meeting to user's activity
+        if (!user.meetings) {
+            user.meetings = [];
+        }
+        
+        user.meetings.push({
+            meetingCode,
+            date: new Date()
+        });
+        
+        await user.save();
+
+        res.status(200).json({ 
+            success: true,
+            message: "Meeting added to activity", 
+            meetingCode 
+        });
+    } catch (error) {
+        res.status(500).json({ 
+            success: false,
+            message: `Error: ${error.message}` 
+        });
+    }
+};
+
+const getAllActivity = async (req, res) => {
+    try {
+        const userId = req.user.userId; // From JWT middleware
+        
+        const user = await User.findById(userId);
+        if (!user) {
+            return res.status(404).json({ 
+                success: false,
+                message: "User not found" 
+            });
+        }
+
+        // Return user's meeting history
+        const meetings = user.meetings || [];
+        
+        res.status(200).json(meetings);
+    } catch (error) {
+        res.status(500).json({ 
+            success: false,
+            message: `Error: ${error.message}` 
+        });
+    }
+};
+
+export { login, register, addToActivity, getAllActivity };

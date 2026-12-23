@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import axios from 'axios';
 import { API_ENDPOINTS } from '../environment';
+import LoadingSpinner from '../components/LoadingSpinner';
 import '../styles/history.css';
 
 const History = () => {
@@ -13,6 +14,10 @@ const History = () => {
   const { user, logout, token } = useAuth();
 
   useEffect(() => {
+    if (!token) {
+      navigate('/auth');
+      return;
+    }
     fetchMeetingHistory();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -20,17 +25,31 @@ const History = () => {
   const fetchMeetingHistory = async () => {
     try {
       setLoading(true);
+      setError('');
+      
       const response = await axios.get(API_ENDPOINTS.GET_ALL_ACTIVITY, {
         headers: {
           Authorization: `Bearer ${token}`,
         },
       });
-      setMeetings(response.data || []);
+      
+      if (response.data && Array.isArray(response.data)) {
+        setMeetings(response.data);
+      } else {
+        setMeetings([]);
+      }
     } catch (err) {
       console.error('Error fetching history:', err);
-      setError('Failed to load meeting history');
-      // Set some dummy data for demonstration
-      setMeetings([]);
+      
+      if (err.response?.status === 401) {
+        setError('Session expired. Please login again.');
+        setTimeout(() => {
+          logout();
+          navigate('/auth');
+        }, 2000);
+      } else {
+        setError('Failed to load meeting history. Please try again.');
+      }
     } finally {
       setLoading(false);
     }
@@ -42,15 +61,29 @@ const History = () => {
   };
 
   const handleRejoinMeeting = (meetingCode) => {
-    navigate(`/meeting/${meetingCode}`);
+    if (meetingCode) {
+      navigate(`/meeting/${meetingCode}`);
+    }
+  };
+
+  const formatDate = (dateString) => {
+    try {
+      return new Date(dateString).toLocaleString();
+    } catch {
+      return 'Recent meeting';
+    }
   };
 
   return (
     <div className="history-container">
       <nav className="navbar">
         <div className="nav-brand">
-          <img src="/logo3.png" alt="Logo" className="nav-logo" />
-          <span>Video Conference</span>
+          <img 
+            src="/apna-logo.png" 
+            alt="Apna Video Call" 
+            className="nav-logo" 
+            onError={(e) => { e.target.style.display = 'none'; }}
+          />
         </div>
         <div className="nav-menu">
           <button 
@@ -81,19 +114,19 @@ const History = () => {
         </div>
 
         {loading ? (
-          <div className="loading-container">
-            <div className="spinner"></div>
-            <p>Loading history...</p>
-          </div>
+          <LoadingSpinner message="Loading your meeting history..." />
         ) : error ? (
           <div className="error-container">
-            <p className="error-message">{error}</p>
+            <p className="error-message">⚠️ {error}</p>
+            <button className="btn btn-primary" onClick={fetchMeetingHistory}>
+              Try Again
+            </button>
           </div>
         ) : meetings.length === 0 ? (
           <div className="empty-state">
             <div className="empty-icon">📋</div>
             <h3>No meeting history yet</h3>
-            <p>Your meeting history will appear here</p>
+            <p>Your meeting history will appear here after you join or create meetings</p>
             <button 
               className="btn btn-primary"
               onClick={() => navigate('/home')}
@@ -104,24 +137,25 @@ const History = () => {
         ) : (
           <div className="meetings-list">
             {meetings.map((meeting, index) => (
-              <div key={index} className="meeting-card">
+              <div key={meeting._id || index} className="meeting-card">
                 <div className="meeting-info">
                   <div className="meeting-icon">🎥</div>
                   <div className="meeting-details">
-                    <h3>Meeting #{meeting.meetingCode || meeting.id}</h3>
+                    <h3>Meeting #{meeting.meetingCode || 'Unknown'}</h3>
                     <p className="meeting-date">
-                      {meeting.date 
-                        ? new Date(meeting.date).toLocaleString() 
-                        : 'Recent meeting'}
+                      📅 {formatDate(meeting.date)}
                     </p>
-                    <p className="meeting-participants">
-                      {meeting.participants || 'Multiple'} participants
-                    </p>
+                    {meeting.duration && (
+                      <p className="meeting-duration">
+                        ⏱️ Duration: {meeting.duration}
+                      </p>
+                    )}
                   </div>
                 </div>
                 <button 
                   className="btn btn-secondary"
-                  onClick={() => handleRejoinMeeting(meeting.meetingCode || meeting.id)}
+                  onClick={() => handleRejoinMeeting(meeting.meetingCode)}
+                  disabled={!meeting.meetingCode}
                 >
                   Rejoin
                 </button>

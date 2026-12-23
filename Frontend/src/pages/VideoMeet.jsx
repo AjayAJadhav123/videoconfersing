@@ -4,12 +4,22 @@ import { io } from 'socket.io-client';
 import Peer from 'simple-peer';
 import { useAuth } from '../contexts/AuthContext';
 import { SOCKET_URL } from '../environment';
+import ErrorMessage from '../components/ErrorMessage';
 import styles from '../styles/videoComponent.module.css';
+
+// STUN servers for NAT traversal
+const ICE_SERVERS = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+  ]
+};
 
 const VideoMeet = () => {
   const { meetingId } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, token } = useAuth();
 
   const [peers, setPeers] = useState([]);
   const [userVideoAudio, setUserVideoAudio] = useState({
@@ -20,33 +30,158 @@ const VideoMeet = () => {
   const [messages, setMessages] = useState([]);
   const [message, setMessage] = useState('');
   const [screenShare, setScreenShare] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState('connecting'); // connecting, connected, failed
+  const [error, setError] = useState('');
 
   const socketRef = useRef();
   const userVideoRef = useRef();
   const peersRef = useRef([]);
   const userStreamRef = useRef();
   const screenTrackRef = useRef();
+  const originalVideoTrackRef = useRef();
+  const hasJoinedRef = useRef(false); // Persist join state across renders
 
   useEffect(() => {
-    // Initialize socket connection
+    if (!meetingId) {
+      setError('Invalid meeting ID');
+      setConnectionStatus('failed');
+      return;
+    }
+
+    // Reset join flag for new meeting
+    hasJoinedRef.current = false;
+
+    // Check if user has valid token
+    if (!token) {
+      setError('Authentication required. Please login to join meetings.');
+      setConnectionStatus('failed');
+      navigate('/authentication');
+      return;
+    }
+
+    // Initialize socket connection with JWT authentication
     socketRef.current = io(SOCKET_URL, {
-      transports: ['websocket'],
+      transports: ['polling'], // Use polling only to avoid WebSocket issues in development
+      reconnection: true,
+      reconnectionDelay: 1000,
+      reconnectionAttempts: 5,
+      timeout: 10000,
+      withCredentials: true,
+      forceNew: true,
+      upgrade: false, // Disable automatic upgrade to WebSocket
+      auth: {
+        token: token // Send JWT token for authentication
+      }
     });
+
+    const handleConnect = () => {
+      console.log('✓ Socket connected:', socketRef.current.id);
+      console.log('Transport:', socketRef.current.io.engine.transport.name);
+      setConnectionStatus('connected');
+      setError('');
+    };
+
+    const handleConnectError = (err) => {
+      console.error('Socket connection error:', err);
+      setConnectionStatus('failed');
+      
+      // Check if error is authentication-related
+      if (err.message && err.message.includes('Authentication error')) {
+        setError('Authentication failed. Please login again.');
+        setTimeout(() => navigate('/authentication'), 2000);
+      } else {
+        setError('Failed to connect to server. Please check that the backend server is running on port 8080.');
+      }
+    };
+
+    const handleDisconnect = (reason) => {
+      console.log('Socket disconnected:', reason);
+      if (reason === 'io server disconnect') {
+        // Server disconnected, try to reconnect
+        socketRef.current.connect();
+      }
+    };
+
+    const handleReconnect = (attemptNumber) => {
+      console.log('Socket reconnected after', attemptNumber, 'attempts');
+      setConnectionStatus('connected');
+      setError('');
+      // Rejoin the call after reconnection
+      if (userStreamRef.current && !hasJoinedRef.current) {
+        hasJoinedRef.current = true;
+        socketRef.current.emit('join-call', meetingId);
+      }
+    };
+
+    const handleReconnectFailed = () => {
+      console.error('Socket reconnection failed');
+      setConnectionStatus('failed');
+      setError('Could not reconnect to server. Please refresh the page.');
+    };
+
+    socketRef.current.on('connect', handleConnect);
+    socketRef.current.on('connect_error', handleConnectError);
+    socketRef.current.on('disconnect', handleDisconnect);
+    socketRef.current.on('reconnect', handleReconnect);
+    socketRef.current.on('reconnect_failed', handleReconnectFailed);
 
     // Get user media
     navigator.mediaDevices
-      .getUserMedia({ video: true, audio: true })
+      .getUserMedia({ 
+        video: { 
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        }, 
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true
+        } 
+      })
       .then((stream) => {
         userStreamRef.current = stream;
+        originalVideoTrackRef.current = stream.getVideoTracks()[0];
+        
         if (userVideoRef.current) {
           userVideoRef.current.srcObject = stream;
         }
 
-        // Join the call
-        socketRef.current.emit('join-call', meetingId);
+        // Wait for socket to be connected before joining
+        const joinCall = () => {
+          if (hasJoinedRef.current) {
+            console.log('Already joined, skipping duplicate join');
+            return;
+          }
+
+          if (socketRef.current && socketRef.current.connected) {
+            console.log('Joining meeting:', meetingId);
+            hasJoinedRef.current = true;
+            socketRef.current.emit('join-call', meetingId);
+          } else {
+            // Wait a bit and try again
+            setTimeout(joinCall, 500);
+          }
+        };
+        
+        joinCall();
 
         // Handle user joined
-        socketRef.current.on('user-joined', (socketId, participants) => {
+        const handleUserJoined = (socketId, participants) => {
+          console.log('User joined:', socketId, 'Total participants:', participants.length);
+          
+          // CRITICAL: Don't create peer connection with yourself!
+          if (socketId === socketRef.current.id) {
+            console.log('Ignoring self join event');
+            return;
+          }
+          
+          // Check if peer already exists
+          const existingPeer = peersRef.current.find((p) => p.peerID === socketId);
+          if (existingPeer) {
+            console.log('Peer already exists, skipping:', socketId);
+            return;
+          }
+
           const peerData = createPeer(socketId, socketRef.current.id, stream);
           
           peersRef.current.push({
@@ -55,87 +190,219 @@ const VideoMeet = () => {
           });
 
           setPeers((users) => [...users, { peerID: socketId, peer: peerData }]);
-        });
+        };
 
-        // Handle receiving signal
-        socketRef.current.on('signal', (incomingSignal, callerID) => {
+        // Define all event handler functions
+        const handleSignal = (incomingSignal, callerID) => {
+          console.log('Received signal from:', callerID, 'Signal type:', incomingSignal?.type);
+          
+          // Validate signal data
+          if (!incomingSignal || typeof incomingSignal !== 'object') {
+            console.error('Invalid signal data received:', incomingSignal);
+            return;
+          }
+
+          if (!callerID) {
+            console.error('No caller ID in signal');
+            return;
+          }
+          
           const item = peersRef.current.find((p) => p.peerID === callerID);
           if (item) {
-            item.peer.signal(incomingSignal);
+            try {
+              item.peer.signal(incomingSignal);
+            } catch (err) {
+              console.error('Error signaling existing peer:', err);
+              // Remove broken peer
+              const updatedPeers = peersRef.current.filter((p) => p.peerID !== callerID);
+              peersRef.current = updatedPeers;
+              setPeers(updatedPeers);
+            }
           } else {
-            const peer = addPeer(incomingSignal, callerID, stream);
-            peersRef.current.push({
-              peerID: callerID,
-              peer,
-            });
-            setPeers((users) => [...users, { peerID: callerID, peer }]);
+            try {
+              const peer = addPeer(incomingSignal, callerID, stream);
+              peersRef.current.push({
+                peerID: callerID,
+                peer,
+              });
+              setPeers((users) => [...users, { peerID: callerID, peer }]);
+            } catch (err) {
+              console.error('Error creating peer:', err);
+            }
           }
-        });
+        };
 
-        // Handle user left
-        socketRef.current.on('user-left', (socketId) => {
+        const handleUserLeft = (socketId) => {
+          console.log('User left:', socketId);
+          
           const peerObj = peersRef.current.find((p) => p.peerID === socketId);
           if (peerObj) {
             peerObj.peer.destroy();
           }
-          const peers = peersRef.current.filter((p) => p.peerID !== socketId);
-          peersRef.current = peers;
-          setPeers(peers);
-        });
+          const updatedPeers = peersRef.current.filter((p) => p.peerID !== socketId);
+          peersRef.current = updatedPeers;
+          setPeers(updatedPeers);
+        };
 
-        // Handle chat messages
-        socketRef.current.on('chat-message', (data, sender, socketIdSender) => {
+        const handleChatMessage = (data, sender, socketIdSender) => {
           setMessages((prevMessages) => [
             ...prevMessages,
-            { data, sender, isSelf: socketIdSender === socketRef.current.id },
+            { 
+              data, 
+              sender, 
+              isSelf: socketIdSender === socketRef.current.id,
+              timestamp: new Date().toISOString()
+            },
           ]);
-        });
+        };
+
+        const handleExistingMessages = (existingMessages) => {
+          if (existingMessages && existingMessages.length > 0) {
+            setMessages(existingMessages.map(msg => ({
+              data: msg.data,
+              sender: msg.sender,
+              isSelf: msg['socket-id-sender'] === socketRef.current.id,
+              timestamp: msg.timestamp
+            })));
+          }
+        };
+
+        const handleSocketError = (errorMsg) => {
+          console.error('Socket error:', errorMsg);
+          setError(errorMsg.message || 'An error occurred');
+        };
+
+        // Register all event listeners
+        socketRef.current.on('user-joined', handleUserJoined);
+        socketRef.current.on('signal', handleSignal);
+        socketRef.current.on('user-left', handleUserLeft);
+        socketRef.current.on('chat-message', handleChatMessage);
+        socketRef.current.on('existing-messages', handleExistingMessages);
+        socketRef.current.on('error', handleSocketError);
       })
       .catch((error) => {
         console.error('Error accessing media devices:', error);
-        alert('Please allow camera and microphone access to join the meeting');
+        setConnectionStatus('failed');
+        
+        let errorMessage = 'Please allow camera and microphone access to join the meeting.';
+        if (error.name === 'NotAllowedError') {
+          errorMessage = 'Camera and microphone access denied. Please grant permissions and reload.';
+        } else if (error.name === 'NotFoundError') {
+          errorMessage = 'No camera or microphone found. Please connect devices and reload.';
+        } else if (error.name === 'NotReadableError') {
+          errorMessage = 'Camera or microphone is already in use by another application.';
+        }
+        
+        setError(errorMessage);
       });
 
     return () => {
       // Cleanup
+      console.log('Cleaning up meeting...');
+      
       if (userStreamRef.current) {
-        userStreamRef.current.getTracks().forEach((track) => track.stop());
+        userStreamRef.current.getTracks().forEach((track) => {
+          track.stop();
+          console.log('Stopped track:', track.kind);
+        });
       }
+      
+      if (screenTrackRef.current) {
+        screenTrackRef.current.stop();
+      }
+      
       if (socketRef.current) {
+        // Remove all event listeners before disconnecting
+        socketRef.current.off('connect');
+        socketRef.current.off('connect_error');
+        socketRef.current.off('disconnect');
+        socketRef.current.off('reconnect');
+        socketRef.current.off('reconnect_failed');
+        socketRef.current.off('user-joined');
+        socketRef.current.off('signal');
+        socketRef.current.off('user-left');
+        socketRef.current.off('chat-message');
+        socketRef.current.off('existing-messages');
+        socketRef.current.off('error');
+        
         socketRef.current.disconnect();
       }
+      
       peersRef.current.forEach((peerObj) => {
         peerObj.peer.destroy();
       });
+      
+      peersRef.current = [];
     };
-  }, [meetingId]);
+  }, [meetingId, token, navigate]);
 
   const createPeer = (userToSignal, callerID, stream) => {
     const peer = new Peer({
       initiator: true,
       trickle: false,
       stream,
+      config: ICE_SERVERS,
     });
 
     peer.on('signal', (signal) => {
+      console.log('Sending signal to:', userToSignal, 'Signal type:', signal?.type);
       socketRef.current.emit('signal', userToSignal, signal);
+    });
+
+    peer.on('error', (err) => {
+      console.error('Peer error (initiator):', err);
+      // Clean up broken peer
+      const updatedPeers = peersRef.current.filter((p) => p.peerID !== userToSignal);
+      peersRef.current = updatedPeers;
+      setPeers(updatedPeers);
+    });
+
+    peer.on('close', () => {
+      console.log('Peer connection closed (initiator)');
     });
 
     return peer;
   };
 
   const addPeer = (incomingSignal, callerID, stream) => {
+    // Validate incoming signal
+    if (!incomingSignal || typeof incomingSignal !== 'object') {
+      console.error('Invalid signal data in addPeer:', incomingSignal);
+      throw new Error('Invalid signal data');
+    }
+
     const peer = new Peer({
       initiator: false,
       trickle: false,
       stream,
+      config: ICE_SERVERS,
     });
 
     peer.on('signal', (signal) => {
+      console.log('Sending signal to:', callerID, 'Signal type:', signal?.type);
       socketRef.current.emit('signal', callerID, signal);
     });
 
-    peer.signal(incomingSignal);
+    peer.on('error', (err) => {
+      console.error('Peer error (receiver):', err);
+      // Clean up broken peer
+      const updatedPeers = peersRef.current.filter((p) => p.peerID !== callerID);
+      peersRef.current = updatedPeers;
+      setPeers(updatedPeers);
+    });
+
+    peer.on('close', () => {
+      console.log('Peer connection closed (receiver)');
+    });
+
+    try {
+      peer.signal(incomingSignal);
+      console.log('Successfully signaled peer:', callerID);
+    } catch (err) {
+      console.error('Error signaling peer in addPeer:', err);
+      peer.destroy();
+      throw err;
+    }
 
     return peer;
   };
@@ -146,6 +413,7 @@ const VideoMeet = () => {
       if (videoTrack) {
         videoTrack.enabled = !videoTrack.enabled;
         setUserVideoAudio((prev) => ({ ...prev, video: videoTrack.enabled }));
+        console.log('Video toggled:', videoTrack.enabled);
       }
     }
   };
@@ -156,6 +424,7 @@ const VideoMeet = () => {
       if (audioTrack) {
         audioTrack.enabled = !audioTrack.enabled;
         setUserVideoAudio((prev) => ({ ...prev, audio: audioTrack.enabled }));
+        console.log('Audio toggled:', audioTrack.enabled);
       }
     }
   };
@@ -164,83 +433,183 @@ const VideoMeet = () => {
     if (!screenShare) {
       try {
         const screenStream = await navigator.mediaDevices.getDisplayMedia({
-          video: true,
+          video: {
+            cursor: 'always'
+          },
+          audio: false
         });
         
-        screenTrackRef.current = screenStream.getVideoTracks()[0];
+        const screenTrack = screenStream.getVideoTracks()[0];
+        screenTrackRef.current = screenTrack;
         
-        // Replace video track with screen share
-        const videoTrack = userStreamRef.current.getVideoTracks()[0];
-        userStreamRef.current.removeTrack(videoTrack);
-        userStreamRef.current.addTrack(screenTrackRef.current);
+        // Store original video track
+        const originalVideoTrack = userStreamRef.current.getVideoTracks()[0];
         
-        // Update peers
+        // Replace video track in stream
+        userStreamRef.current.removeTrack(originalVideoTrack);
+        userStreamRef.current.addTrack(screenTrack);
+        
+        // Update local video display
+        if (userVideoRef.current) {
+          userVideoRef.current.srcObject = userStreamRef.current;
+        }
+        
+        // Update all peers
         peersRef.current.forEach(({ peer }) => {
-          peer.replaceTrack(
-            videoTrack,
-            screenTrackRef.current,
-            userStreamRef.current
-          );
+          const sender = peer._pc?.getSenders()?.find(s => s.track?.kind === 'video');
+          if (sender) {
+            sender.replaceTrack(screenTrack);
+          }
         });
 
-        screenTrackRef.current.onended = () => {
-          toggleScreenShare();
+        // Handle screen share stop
+        screenTrack.onended = () => {
+          console.log('Screen share ended');
+          stopScreenShare(originalVideoTrack);
         };
 
         setScreenShare(true);
+        console.log('Screen sharing started');
       } catch (error) {
         console.error('Error sharing screen:', error);
+        if (error.name === 'NotAllowedError') {
+          setError('Screen sharing permission denied');
+        }
       }
     } else {
-      // Stop screen share
-      screenTrackRef.current.stop();
-      
-      const videoTrack = await navigator.mediaDevices
-        .getUserMedia({ video: true })
-        .then((stream) => stream.getVideoTracks()[0]);
-
-      userStreamRef.current.removeTrack(screenTrackRef.current);
-      userStreamRef.current.addTrack(videoTrack);
-
-      // Update peers
-      peersRef.current.forEach(({ peer }) => {
-        peer.replaceTrack(
-          screenTrackRef.current,
-          videoTrack,
-          userStreamRef.current
-        );
-      });
-
-      setScreenShare(false);
+      const originalVideoTrack = originalVideoTrackRef.current;
+      stopScreenShare(originalVideoTrack);
     }
+  };
+
+  const stopScreenShare = async (originalVideoTrack) => {
+    if (screenTrackRef.current) {
+      screenTrackRef.current.stop();
+    }
+    
+    // Get camera back if original track is not active
+    let cameraTrack = originalVideoTrack;
+    if (!cameraTrack || cameraTrack.readyState === 'ended') {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        cameraTrack = stream.getVideoTracks()[0];
+        originalVideoTrackRef.current = cameraTrack;
+      } catch (err) {
+        console.error('Error getting camera back:', err);
+        return;
+      }
+    }
+
+    // Replace screen track with camera
+    if (screenTrackRef.current) {
+      userStreamRef.current.removeTrack(screenTrackRef.current);
+    }
+    userStreamRef.current.addTrack(cameraTrack);
+    
+    // Update local video display
+    if (userVideoRef.current) {
+      userVideoRef.current.srcObject = userStreamRef.current;
+    }
+
+    // Update all peers
+    peersRef.current.forEach(({ peer }) => {
+      const sender = peer._pc?.getSenders()?.find(s => s.track?.kind === 'video');
+      if (sender) {
+        sender.replaceTrack(cameraTrack);
+      }
+    });
+
+    setScreenShare(false);
+    console.log('Screen sharing stopped, camera restored');
   };
 
   const sendMessage = (e) => {
     e.preventDefault();
     if (message.trim() && socketRef.current) {
-      socketRef.current.emit('chat-message', message, user?.username || 'Anonymous');
+      const username = user?.username || 'Anonymous';
+      socketRef.current.emit('chat-message', message, username);
       setMessage('');
     }
   };
 
   const leaveMeeting = () => {
+    console.log('Leaving meeting...');
+    
     if (userStreamRef.current) {
       userStreamRef.current.getTracks().forEach((track) => track.stop());
     }
+    
+    if (screenTrackRef.current) {
+      screenTrackRef.current.stop();
+    }
+    
     navigate('/home');
   };
 
   const copyMeetingLink = () => {
     const link = window.location.href;
-    navigator.clipboard.writeText(link);
-    alert('Meeting link copied to clipboard!');
+    navigator.clipboard.writeText(link)
+      .then(() => {
+        setError('');
+        // Show success briefly
+        const tempMsg = 'Meeting link copied!';
+        setError(tempMsg);
+        setTimeout(() => setError(''), 2000);
+      })
+      .catch(() => {
+        setError('Failed to copy link');
+      });
   };
+
+  if (connectionStatus === 'connecting') {
+    return (
+      <div className={styles.videoContainer}>
+        <div className={styles.connectingContainer}>
+          <div className={styles.spinner}></div>
+          <h2>Connecting to meeting...</h2>
+          <p>Meeting ID: {meetingId}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (connectionStatus === 'failed' && error) {
+    return (
+      <div className={styles.videoContainer}>
+        <div className={styles.errorContainer}>
+          <h2>⚠️ Connection Failed</h2>
+          <p>{error}</p>
+          <div className={styles.errorDetails}>
+            <h3>Troubleshooting Steps:</h3>
+            <ul>
+              <li>✓ Check that the backend server is running (should be on port 8080)</li>
+              <li>✓ Check that you have granted camera and microphone permissions</li>
+              <li>✓ Try refreshing the page</li>
+              <li>✓ Check your browser console for more details (F12)</li>
+              <li>✓ Ensure no firewall is blocking the connection</li>
+            </ul>
+          </div>
+          <div className={styles.errorActions}>
+            <button className={styles.btn} onClick={() => window.location.reload()}>
+              Retry
+            </button>
+            <button className={styles.btn} onClick={() => navigate('/home')}>
+              Back to Home
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={styles.videoContainer}>
       <div className={styles.header}>
         <div className={styles.meetingInfo}>
           <h2>Meeting: {meetingId}</h2>
+          <span className={styles.participantCount}>
+            👥 {peers.length + 1} participant{peers.length !== 0 ? 's' : ''}
+          </span>
           <button className={styles.copyBtn} onClick={copyMeetingLink}>
             📋 Copy Link
           </button>
@@ -249,6 +618,18 @@ const VideoMeet = () => {
           Leave Meeting
         </button>
       </div>
+
+      {error && error !== 'Meeting link copied!' && (
+        <div className={styles.notificationBar}>
+          <ErrorMessage message={error} type="error" onClose={() => setError('')} />
+        </div>
+      )}
+
+      {error === 'Meeting link copied!' && (
+        <div className={styles.notificationBar}>
+          <ErrorMessage message={error} type="success" onClose={() => setError('')} />
+        </div>
+      )}
 
       <div className={styles.videosContainer}>
         <div className={styles.videoGrid}>
@@ -262,33 +643,41 @@ const VideoMeet = () => {
               className={styles.video}
             />
             <div className={styles.videoLabel}>
-              You {!userVideoAudio.video && '(Camera Off)'}
+              <span className={styles.userName}>You ({user?.username || 'Guest'})</span>
+              {!userVideoAudio.video && <span className={styles.statusBadge}>📷 Off</span>}
+              {!userVideoAudio.audio && <span className={styles.statusBadge}>🔇 Muted</span>}
             </div>
           </div>
 
           {/* Other participants' videos */}
-          {peers.map((peer) => (
-            <Video key={peer.peerID} peer={peer.peer} />
+          {peers.map((peer, index) => (
+            <Video key={peer.peerID} peer={peer.peer} peerID={peer.peerID} index={index} />
           ))}
         </div>
 
         {showChat && (
           <div className={styles.chatPanel}>
             <div className={styles.chatHeader}>
-              <h3>Chat</h3>
-              <button onClick={() => setShowChat(false)}>✕</button>
+              <h3>Chat ({messages.length})</h3>
+              <button onClick={() => setShowChat(false)} aria-label="Close chat">✕</button>
             </div>
             <div className={styles.chatMessages}>
-              {messages.map((msg, index) => (
-                <div
-                  key={index}
-                  className={`${styles.message} ${
-                    msg.isSelf ? styles.selfMessage : ''
-                  }`}
-                >
-                  <strong>{msg.sender}:</strong> {msg.data}
+              {messages.length === 0 ? (
+                <div className={styles.emptyChatMessage}>
+                  <p>No messages yet. Start the conversation!</p>
                 </div>
-              ))}
+              ) : (
+                messages.map((msg, index) => (
+                  <div
+                    key={index}
+                    className={`${styles.message} ${
+                      msg.isSelf ? styles.selfMessage : ''
+                    }`}
+                  >
+                    <strong>{msg.sender}:</strong> {msg.data}
+                  </div>
+                ))
+              )}
             </div>
             <form onSubmit={sendMessage} className={styles.chatInput}>
               <input
@@ -296,8 +685,9 @@ const VideoMeet = () => {
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 placeholder="Type a message..."
+                maxLength={500}
               />
-              <button type="submit">Send</button>
+              <button type="submit" disabled={!message.trim()}>Send</button>
             </form>
           </div>
         )}
@@ -307,50 +697,105 @@ const VideoMeet = () => {
         <button
           className={`${styles.controlBtn} ${!userVideoAudio.audio ? styles.off : ''}`}
           onClick={toggleAudio}
-          title={userVideoAudio.audio ? 'Mute' : 'Unmute'}
+          title={userVideoAudio.audio ? 'Mute microphone' : 'Unmute microphone'}
+          aria-label={userVideoAudio.audio ? 'Mute' : 'Unmute'}
         >
-          {userVideoAudio.audio ? '🎤' : '🎤 OFF'}
+          <span className={styles.controlIcon}>{userVideoAudio.audio ? '🎤' : '🔇'}</span>
+          <span className={styles.controlLabel}>{userVideoAudio.audio ? 'Mute' : 'Unmute'}</span>
         </button>
+        
         <button
           className={`${styles.controlBtn} ${!userVideoAudio.video ? styles.off : ''}`}
           onClick={toggleVideo}
-          title={userVideoAudio.video ? 'Stop Video' : 'Start Video'}
+          title={userVideoAudio.video ? 'Turn off camera' : 'Turn on camera'}
+          aria-label={userVideoAudio.video ? 'Stop Video' : 'Start Video'}
         >
-          {userVideoAudio.video ? '📹' : '📹 OFF'}
+          <span className={styles.controlIcon}>{userVideoAudio.video ? '📹' : '🚫'}</span>
+          <span className={styles.controlLabel}>{userVideoAudio.video ? 'Stop Video' : 'Start Video'}</span>
         </button>
+        
+        <button
+          className={`${styles.controlBtn} ${styles.endCall}`}
+          onClick={leaveMeeting}
+          title="Leave meeting"
+          aria-label="End Call"
+        >
+          <span className={styles.controlIcon}>📞</span>
+          <span className={styles.controlLabel}>End Call</span>
+        </button>
+        
         <button
           className={`${styles.controlBtn} ${screenShare ? styles.active : ''}`}
           onClick={toggleScreenShare}
-          title="Share Screen"
+          title={screenShare ? 'Stop screen sharing' : 'Share your screen'}
+          aria-label="Share Screen"
         >
-          🖥️ {screenShare ? 'Stop Share' : 'Share'}
+          <span className={styles.controlIcon}>🖥️</span>
+          <span className={styles.controlLabel}>{screenShare ? 'Stop Share' : 'Share Screen'}</span>
         </button>
+        
         <button
-          className={styles.controlBtn}
+          className={`${styles.controlBtn} ${showChat ? styles.active : ''}`}
           onClick={() => setShowChat(!showChat)}
-          title="Toggle Chat"
+          title="Toggle chat panel"
+          aria-label="Toggle Chat"
         >
-          💬 Chat
+          <span className={styles.controlIcon}>💬</span>
+          <span className={styles.controlLabel}>Chat</span>
+          {messages.length > 0 && !showChat && (
+            <span className={styles.chatBadge}>{messages.length}</span>
+          )}
         </button>
       </div>
     </div>
   );
 };
 
-const Video = ({ peer }) => {
+const Video = ({ peer, peerID, index }) => {
   const ref = useRef();
+  const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
+    const videoElement = ref.current;
+    
     peer.on('stream', (stream) => {
+      console.log('Received stream from peer:', peerID);
       if (ref.current) {
         ref.current.srcObject = stream;
+        setIsConnected(true);
       }
     });
-  }, [peer]);
+
+    peer.on('close', () => {
+      console.log('Peer connection closed:', peerID);
+      setIsConnected(false);
+    });
+
+    peer.on('error', (err) => {
+      console.error('Peer error:', peerID, err);
+    });
+
+    return () => {
+      // Cleanup
+      if (videoElement && videoElement.srcObject) {
+        const tracks = videoElement.srcObject.getTracks();
+        tracks.forEach(track => track.stop());
+      }
+    };
+  }, [peer, peerID]);
 
   return (
     <div className={styles.videoWrapper}>
       <video ref={ref} autoPlay playsInline className={styles.video} />
+      {!isConnected && (
+        <div className={styles.connectingOverlay}>
+          <div className={styles.spinner}></div>
+          <span>Connecting...</span>
+        </div>
+      )}
+      <div className={styles.videoLabel}>
+        <span className={styles.userName}>Participant {index + 1}</span>
+      </div>
     </div>
   );
 };

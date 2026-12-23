@@ -5,22 +5,96 @@ import '../styles/home.css';
 
 const Home = () => {
   const [meetingCode, setMeetingCode] = useState('');
+  const [showCreateDialog, setShowCreateDialog] = useState(false);
+  const [showJoinDialog, setShowJoinDialog] = useState(false);
+  const [isPrivate, setIsPrivate] = useState(false);
+  const [password, setPassword] = useState('');
+  const [joinPassword, setJoinPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  
   const navigate = useNavigate();
-  const { user, logout, addToActivity } = useAuth();
+  const { user, logout, addToActivity, createMeeting, validateMeetingAccess } = useAuth();
 
-  const handleCreateMeeting = () => {
-    // Generate a random meeting code
-    const newMeetingCode = Math.random().toString(36).substring(2, 10).toUpperCase();
-    addToActivity(newMeetingCode);
-    navigate(`/meeting/${newMeetingCode}`);
+  const handleCreateMeeting = async () => {
+    setLoading(true);
+    setError('');
+
+    try {
+      const result = await createMeeting(isPrivate, isPrivate ? password : null);
+      
+      if (result.success) {
+        const newMeetingCode = result.meeting.meetingCode;
+        addToActivity(newMeetingCode);
+        navigate(`/meeting/${newMeetingCode}`);
+      } else {
+        setError(result.error || 'Failed to create meeting');
+      }
+    } catch (err) {
+      setError('Failed to create meeting');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleJoinMeeting = (e) => {
+  const handleJoinMeeting = async (e) => {
     e.preventDefault();
-    if (meetingCode.trim()) {
-      addToActivity(meetingCode);
-      navigate(`/meeting/${meetingCode}`);
+    
+    if (!meetingCode.trim()) {
+      setError('Please enter a meeting code');
+      return;
     }
+
+    setLoading(true);
+    setError('');
+
+    try {
+      // Validate meeting code format
+      const sanitizedCode = meetingCode.trim().toUpperCase();
+      if (!/^[A-Z0-9]{4,20}$/.test(sanitizedCode)) {
+        setError('Invalid meeting code format');
+        setLoading(false);
+        return;
+      }
+
+      // Validate access
+      const result = await validateMeetingAccess(sanitizedCode, joinPassword || null);
+      
+      if (result.success) {
+        addToActivity(sanitizedCode);
+        navigate(`/meeting/${sanitizedCode}`);
+      } else if (result.requiresPassword && !joinPassword) {
+        // Show password input
+        setError('This meeting requires a password');
+        setShowJoinDialog(true);
+      } else {
+        setError(result.error || 'Failed to join meeting');
+      }
+    } catch (err) {
+      setError('Failed to join meeting');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const openCreateDialog = () => {
+    setShowCreateDialog(true);
+    setIsPrivate(false);
+    setPassword('');
+    setError('');
+  };
+
+  const closeCreateDialog = () => {
+    setShowCreateDialog(false);
+    setIsPrivate(false);
+    setPassword('');
+    setError('');
+  };
+
+  const closeJoinDialog = () => {
+    setShowJoinDialog(false);
+    setJoinPassword('');
+    setError('');
   };
 
   const handleLogout = () => {
@@ -32,8 +106,7 @@ const Home = () => {
     <div className="home-container">
       <nav className="navbar">
         <div className="nav-brand">
-          <img src="/logo3.png" alt="Logo" className="nav-logo" />
-          <span>Video Conference</span>
+          <img src="/apna-logo.png" alt="Apna Video Call" className="nav-logo" />
         </div>
         <div className="nav-menu">
           <button 

@@ -10,4 +10,10 @@ export const API_ENDPOINTS = {
   REGISTER: `${API_BASE_URL}/users/register`,
   ADD_TO_ACTIVITY: `${API_BASE_URL}/users/add_to_activity`,
   GET_ALL_ACTIVITY: `${API_BASE_URL}/users/get_all_activity`,
+  
+  // Meeting endpoints
+  CREATE_MEETING: `${API_BASE_URL}/meetings/create`,
+  VALIDATE_MEETING_ACCESS: `${API_BASE_URL}/meetings/validate-access`,
+  GET_MEETING_INFO: `${API_BASE_URL}/meetings/info`,
+  END_MEETING: `${API_BASE_URL}/meetings/end`,
 };

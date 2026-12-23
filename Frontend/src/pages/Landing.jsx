@@ -16,58 +16,81 @@ const Landing = () => {
 
   return (
     <div className="landing-container">
+      <nav className="landing-navbar">
+        <div className="landing-brand">
+          <img src="/apna-logo.png" alt="Apna Video Call" className="brand-logo-img" />
+        </div>
+        <div className="landing-nav-links">
+          <button className="nav-link-btn" onClick={() => navigate('/meeting/guest')}>
+            Join as Guest
+          </button>
+          <button className="nav-link-btn" onClick={() => navigate('/auth')}>
+            Register
+          </button>
+          <button className="nav-link-btn login-btn" onClick={() => navigate('/auth')}>
+            Login
+          </button>
+        </div>
+      </nav>
+
       <div className="landing-content">
         <div className="landing-hero">
-          <div className="logo-container">
-            <img src="/logo3.png" alt="Logo" className="landing-logo" />
+          <div className="hero-badge">
+            ✨ Your Personal Video Platform
           </div>
-          <h1 className="landing-title">Welcome to Video Conference</h1>
+          <h1 className="landing-title">
+            Connect with your <span className="highlight-purple">loved Ones</span> anytime, anywhere
+          </h1>
           <p className="landing-subtitle">
-            Connect with people around the world with high-quality video calls
+            Experience seamless video calling with crystal clear quality. 
+            Stay connected with friends, family, and colleagues effortlessly.
           </p>
           
-          <div className="landing-features">
-            <div className="feature">
-              <span className="feature-icon">🎥</span>
-              <h3>HD Video Calls</h3>
-              <p>Crystal clear video quality</p>
-            </div>
-            <div className="feature">
-              <span className="feature-icon">💬</span>
-              <h3>Real-time Chat</h3>
-              <p>Message during calls</p>
-            </div>
-            <div className="feature">
-              <span className="feature-icon">🔒</span>
-              <h3>Secure & Private</h3>
-              <p>End-to-end encrypted</p>
-            </div>
-          </div>
-
-          <div className="landing-actions">
+          <div className="cta-buttons">
             <button 
-              className="btn btn-primary"
+              className="btn btn-get-started"
               onClick={() => navigate('/auth')}
             >
-              Get Started
+              Get Started Free
             </button>
             <button 
               className="btn btn-secondary"
-              onClick={() => navigate('/auth')}
+              onClick={() => navigate('/meeting/guest')}
             >
-              Sign In
+              Join as Guest
             </button>
+          </div>
+
+          <div className="features-list">
+            <div className="feature-item">
+              <span className="feature-icon">✓</span>
+              <span>HD Video Quality</span>
+            </div>
+            <div className="feature-item">
+              <span className="feature-icon">✓</span>
+              <span>Screen Sharing</span>
+            </div>
+            <div className="feature-item">
+              <span className="feature-icon">✓</span>
+              <span>Secure & Private</span>
+            </div>
           </div>
         </div>
 
         <div className="landing-image">
-          <img src="/mobile.png" alt="Video conferencing" className="hero-image" />
+          <div className="image-wrapper">
+            <img src="/mobile.png" alt="Video conferencing illustration" className="hero-image" />
+            <div className="floating-card card-1">
+              <div className="card-icon">🎥</div>
+              <div className="card-text">HD Video Call</div>
+            </div>
+            <div className="floating-card card-2">
+              <div className="card-icon">🔒</div>
+              <div className="card-text">Secure Connection</div>
+            </div>
+          </div>
         </div>
       </div>
-
-      <footer className="landing-footer">
-        <p>&copy; 2024 Video Conference. All rights reserved.</p>
-      </footer>
     </div>
   );
 };

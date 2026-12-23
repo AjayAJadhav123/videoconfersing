@@ -1,122 +1,316 @@
-
 import { Server } from "socket.io";
+import jwt from "jsonwebtoken";
+import { Meeting } from "../models/meeting.model.js";
+import { 
+    validateChatMessage, 
+    validateJoinCallPayload, 
+    validateSignalPayload 
+} from "../middleware/validation.middleware.js";
+
+const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key-change-in-production";
 
 let connections = {};
 let messages = {};
 let timeOnline = {};
 
 export const connectToSocket = (server) => {
+    // CORS configuration - restrict to specific origins in production
+    const allowedOrigins = process.env.ALLOWED_ORIGINS 
+        ? process.env.ALLOWED_ORIGINS.split(',')
+        : ['http://localhost:3000', 'http://127.0.0.1:3000'];
 
     const io = new Server(server, {
         cors: {
-            origin: "*",
+            origin: function (origin, callback) {
+                // Allow requests with no origin (like Postman, mobile apps)
+                if (!origin) return callback(null, true);
+                
+                if (allowedOrigins.indexOf(origin) !== -1) {
+                    callback(null, true);
+                } else {
+                    console.warn('CORS blocked origin:', origin);
+                    callback(new Error('Not allowed by CORS'));
+                }
+            },
             methods: ["GET", "POST"],
-            allowedHeaders: ["*"],
-            credentials: true
+            credentials: true,
+            allowedHeaders: ["*"]
+        },
+        transports: ['polling'], // Use polling only for stability in development
+        allowEIO3: true,
+        pingTimeout: 60000,
+        pingInterval: 25000
+    });
+
+    console.log('Socket.IO server initialized with CORS origins:', allowedOrigins.join(', '));
+    console.log('Socket.IO transport: polling only (no WebSocket upgrade)');
+
+    // Socket.IO authentication middleware
+    io.use((socket, next) => {
+        try {
+            const token = socket.handshake.auth.token || socket.handshake.query.token;
+            
+            if (!token) {
+                console.warn('Socket connection rejected: No token provided');
+                return next(new Error('Authentication error: No token provided'));
+            }
+
+            // Verify JWT token
+            const decoded = jwt.verify(token, JWT_SECRET);
+            
+            // Attach user info to socket
+            socket.userId = decoded.userId;
+            socket.username = decoded.username;
+            
+            console.log(`✓ Socket authenticated: ${socket.id} | User: ${socket.username}`);
+            next();
+        } catch (error) {
+            console.warn('Socket authentication failed:', error.message);
+            return next(new Error('Authentication error: Invalid token'));
         }
     });
 
+    console.log('Socket.IO server initialized with CORS origins:', allowedOrigins.join(', '));
+
     io.on("connection", (socket) => {
-
-        console.log("User connected:", socket.id);
-
+        console.log("✓ User connected:", socket.id, "| User:", socket.username, "| Transport:", socket.conn.transport.name);
         timeOnline[socket.id] = new Date();
 
-        // Join Call
-        socket.on("join-call", (path) => {
+        // Join Call - Protected event (requires authentication and meeting authorization)
+        socket.on("join-call", async (path) => {
+            try {
+                // Authentication is already verified by middleware
+                if (!socket.userId) {
+                    socket.emit("error", { message: "Unauthorized: Authentication required" });
+                    return;
+                }
 
-            if (connections[path] === undefined) {
-                connections[path] = [];
-            }
+                // Validate meeting code format
+                const validation = validateJoinCallPayload(path);
+                if (!validation.isValid) {
+                    socket.emit("error", { message: validation.error });
+                    return;
+                }
 
-            connections[path].push(socket.id);
+                const meetingCode = validation.sanitizedCode;
 
-            for (let a = 0; a < connections[path].length; a++) {
-                io.to(connections[path][a]).emit(
-                    "user-joined",
-                    socket.id,
-                    connections[path]
+                // Check if meeting exists and is active
+                const meeting = await Meeting.findOne({ 
+                    meetingCode, 
+                    isActive: true 
+                });
+
+                if (!meeting) {
+                    socket.emit("error", { 
+                        message: "Meeting not found or has ended",
+                        code: "MEETING_NOT_FOUND"
+                    });
+                    return;
+                }
+
+                // Check if user is authorized to join
+                const isHost = meeting.isHost(socket.userId);
+                const isExistingParticipant = meeting.participants.some(
+                    p => p.userId.toString() === socket.userId.toString()
                 );
+
+                // For private meetings, only host and existing participants can join
+                // (password validation should happen via REST API before joining)
+                if (meeting.isPrivate && !isHost && !isExistingParticipant) {
+                    socket.emit("error", { 
+                        message: "Unauthorized: This is a private meeting",
+                        code: "MEETING_PRIVATE"
+                    });
+                    return;
+                }
+
+                // Add user as participant if not already added
+                if (!isExistingParticipant) {
+                    meeting.addParticipant(socket.userId, socket.username);
+                    await meeting.save();
+                }
+
+                // Check if user already joined (prevent duplicates)
+                if (connections[meetingCode] && connections[meetingCode].includes(socket.id)) {
+                    console.log(`User ${socket.id} already in meeting ${meetingCode}, skipping duplicate join`);
+                    return;
+                }
+
+                // Add to connections
+                if (connections[meetingCode] === undefined) {
+                    connections[meetingCode] = [];
+                }
+
+                connections[meetingCode].push(socket.id);
+                console.log(`✓ User ${socket.username} (${socket.id}) joined meeting ${meetingCode}, total: ${connections[meetingCode].length}, isHost: ${isHost}`);
+
+                // Notify ONLY OTHER participants about the new user (exclude the joining user)
+                for (let a = 0; a < connections[meetingCode].length; a++) {
+                    const participantId = connections[meetingCode][a];
+                    
+                    // Skip the user who just joined
+                    if (participantId !== socket.id) {
+                        io.to(participantId).emit(
+                            "user-joined",
+                            socket.id,
+                            connections[meetingCode]
+                        );
+                    }
+                }
+
+                // Send existing messages to the new user
+                if (messages[meetingCode]) {
+                    socket.emit("existing-messages", messages[meetingCode]);
+                }
+
+                // Send meeting info to the user
+                socket.emit("meeting-joined", {
+                    meetingCode,
+                    isHost,
+                    participantCount: connections[meetingCode].length
+                });
+
+            } catch (error) {
+                console.error("Error in join-call:", error);
+                socket.emit("error", { 
+                    message: "Failed to join meeting",
+                    code: "JOIN_ERROR"
+                });
             }
         });
 
-        // Signal
+        // Signal for WebRTC - Protected event (requires authentication)
         socket.on("signal", (toId, message) => {
-            io.to(toId).emit("signal", socket.id, message);
+            // Authentication is already verified by middleware
+            if (!socket.userId) {
+                socket.emit("error", { message: "Unauthorized: Authentication required" });
+                return;
+            }
+
+            // Validate signal payload
+            const validation = validateSignalPayload(toId, message);
+            if (!validation.isValid) {
+                console.warn('Invalid signal payload:', validation.errors);
+                socket.emit("error", { 
+                    message: "Invalid signal data",
+                    errors: validation.errors 
+                });
+                return;
+            }
+            
+            console.log(`Relaying signal from ${socket.id} to ${toId}, type: ${message.type || 'unknown'}`);
+            
+            // Send signal to target peer: (signal, callerID)
+            io.to(toId).emit("signal", message, socket.id);
         });
 
-        // Chat Message
+        // Chat Message - Protected event (requires authentication and input sanitization)
         socket.on("chat-message", (data, sender) => {
+            // Authentication is already verified by middleware
+            if (!socket.userId) {
+                socket.emit("error", { message: "Unauthorized: Authentication required" });
+                return;
+            }
 
-            const [matchingRoom, found] =
-                Object.entries(connections).reduce(
-                    ([room, isFound], [roomKey, roomValue]) => {
+            // Validate and sanitize chat message
+            const validation = validateChatMessage(data, sender);
+            if (!validation.isValid) {
+                console.warn('Invalid chat message:', validation.errors);
+                socket.emit("error", { 
+                    message: "Invalid message format",
+                    errors: validation.errors 
+                });
+                return;
+            }
 
-                        if (!isFound && roomValue.includes(socket.id)) {
-                            return [roomKey, true];
-                        }
-
-                        return [room, isFound];
-
-                    },
-                    ["", false]
-                );
+            // Find the room user is in
+            const [matchingRoom, found] = Object.entries(connections).reduce(
+                ([room, isFound], [roomKey, roomValue]) => {
+                    if (!isFound && roomValue.includes(socket.id)) {
+                        return [roomKey, true];
+                    }
+                    return [room, isFound];
+                },
+                ["", false]
+            );
 
             if (found === true) {
-
                 if (messages[matchingRoom] === undefined) {
                     messages[matchingRoom] = [];
                 }
 
-                messages[matchingRoom].push({
-                    sender: sender,
-                    data: data,
-                    "socket-id-sender": socket.id
-                });
+                // Use sanitized data
+                const messageObj = {
+                    sender: validation.sanitizedSender,
+                    data: validation.sanitizedData,
+                    "socket-id-sender": socket.id,
+                    timestamp: new Date().toISOString()
+                };
 
-                console.log("messages", matchingRoom, ":", sender, data);
+                messages[matchingRoom].push(messageObj);
 
+                console.log("✓ Message in room", matchingRoom, ":", validation.sanitizedSender, "(", validation.sanitizedData.substring(0, 50), "...)");
+
+                // Broadcast to all participants in the room
                 connections[matchingRoom].forEach((elem) => {
                     io.to(elem).emit(
                         "chat-message",
-                        data,
-                        sender,
+                        validation.sanitizedData,
+                        validation.sanitizedSender,
                         socket.id
                     );
                 });
+            } else {
+                socket.emit("error", { message: "You are not in a meeting room" });
             }
         });
 
-        // Disconnect
-        socket.on("disconnect", () => {
-
+        // Disconnect - Enhanced cleanup with meeting state management
+        socket.on("disconnect", async () => {
             console.log("User disconnected:", socket.id);
 
-            const diffTime = Math.abs(
-                new Date() - timeOnline[socket.id]
-            );
-
-            console.log("Online duration:", diffTime);
+            const diffTime = Math.abs(new Date() - timeOnline[socket.id]);
+            const minutes = Math.floor(diffTime / 60000);
+            console.log(`User ${socket.id} was online for ${minutes} minutes`);
 
             delete timeOnline[socket.id];
 
-            for (const [k, v] of Object.entries(connections)) {
+            // Remove user from all rooms and notify others
+            for (const [roomKey, roomValue] of Object.entries(connections)) {
+                if (roomValue.includes(socket.id)) {
+                    console.log(`Removing user ${socket.id} from room ${roomKey}`);
 
-                if (v.includes(socket.id)) {
-
-                    for (let a = 0; a < connections[k].length; a++) {
-                        io.to(connections[k][a]).emit(
+                    // Notify all participants that user left
+                    for (let a = 0; a < connections[roomKey].length; a++) {
+                        io.to(connections[roomKey][a]).emit(
                             "user-left",
                             socket.id
                         );
                     }
 
-                    const index = connections[k].indexOf(socket.id);
+                    const index = connections[roomKey].indexOf(socket.id);
+                    connections[roomKey].splice(index, 1);
 
-                    connections[k].splice(index, 1);
-
-                    if (connections[k].length === 0) {
-                        delete connections[k];
+                    // Clean up empty rooms
+                    if (connections[roomKey].length === 0) {
+                        delete connections[roomKey];
+                        // Optionally clean up old messages
+                        delete messages[roomKey];
+                        console.log(`Room ${roomKey} is now empty and removed`);
+                        
+                        // Update meeting status in database (last participant left)
+                        try {
+                            const meeting = await Meeting.findOne({ 
+                                meetingCode: roomKey, 
+                                isActive: true 
+                            });
+                            if (meeting) {
+                                // Don't auto-end meeting, just log
+                                console.log(`Meeting ${roomKey} now has 0 active connections`);
+                            }
+                        } catch (error) {
+                            console.error("Error updating meeting on disconnect:", error);
+                        }
                     }
 
                     break;
@@ -124,6 +318,10 @@ export const connectToSocket = (server) => {
             }
         });
 
+        // Handle errors
+        socket.on("error", (error) => {
+            console.error("Socket error:", error);
+        });
     });
 
     return io;

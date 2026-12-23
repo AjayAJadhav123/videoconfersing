@@ -110,6 +110,94 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const createMeeting = async (isPrivate = false, password = null) => {
+    try {
+      if (!token) {
+        return { success: false, error: 'Not authenticated' };
+      }
+
+      const response = await axios.post(
+        API_ENDPOINTS.CREATE_MEETING,
+        { isPrivate, password },
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      if (response.data.success) {
+        return { 
+          success: true, 
+          meeting: response.data.meeting 
+        };
+      }
+    } catch (err) {
+      const errorMessage = err.response?.data?.message || 'Failed to create meeting';
+      return { success: false, error: errorMessage };
+    }
+  };
+
+  const validateMeetingAccess = async (meetingCode, password = null) => {
+    try {
+      if (!token) {
+        return { success: false, error: 'Not authenticated' };
+      }
+
+      const response = await axios.post(
+        API_ENDPOINTS.VALIDATE_MEETING_ACCESS,
+        { meetingCode, password },
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      if (response.data.success) {
+        return { 
+          success: true, 
+          meeting: response.data.meeting 
+        };
+      }
+    } catch (err) {
+      const errorMessage = err.response?.data?.message || 'Access validation failed';
+      const requiresPassword = err.response?.data?.requiresPassword || false;
+      return { 
+        success: false, 
+        error: errorMessage,
+        requiresPassword 
+      };
+    }
+  };
+
+  const getMeetingInfo = async (meetingCode) => {
+    try {
+      if (!token) {
+        return { success: false, error: 'Not authenticated' };
+      }
+
+      const response = await axios.get(
+        `${API_ENDPOINTS.GET_MEETING_INFO}/${meetingCode}`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      if (response.data.success) {
+        return { 
+          success: true, 
+          meeting: response.data.meeting 
+        };
+      }
+    } catch (err) {
+      const errorMessage = err.response?.data?.message || 'Failed to get meeting info';
+      return { success: false, error: errorMessage };
+    }
+  };
+
   const value = {
     user,
     token,
@@ -119,6 +207,9 @@ export const AuthProvider = ({ children }) => {
     register,
     logout,
     addToActivity,
+    createMeeting,
+    validateMeetingAccess,
+    getMeetingInfo,
     isAuthenticated: !!token,
   };
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import ErrorMessage from '../components/ErrorMessage';
 import '../styles/authentication.css';
 
 const Authentication = () => {
@@ -33,54 +34,72 @@ const Authentication = () => {
     setSuccess('');
   };
 
+  const validateForm = () => {
+    if (isLogin) {
+      if (!formData.username || !formData.password) {
+        setError('Please fill in all fields');
+        return false;
+      }
+    } else {
+      if (!formData.name || !formData.username || !formData.password) {
+        setError('Please fill in all fields');
+        return false;
+      }
+      if (formData.name.trim().length < 2) {
+        setError('Name must be at least 2 characters long');
+        return false;
+      }
+      if (formData.username.trim().length < 3) {
+        setError('Username must be at least 3 characters long');
+        return false;
+      }
+      if (formData.password.length < 6) {
+        setError('Password must be at least 6 characters long');
+        return false;
+      }
+      if (!/^[a-zA-Z0-9_]+$/.test(formData.username.trim())) {
+        setError('Username can only contain letters, numbers, and underscores');
+        return false;
+      }
+    }
+    return true;
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setSuccess('');
+
+    if (!validateForm()) {
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
 
     try {
       if (isLogin) {
-        // Login
-        if (!formData.username || !formData.password) {
-          setError('Please fill in all fields');
-          setLoading(false);
-          return;
-        }
-
         const result = await login(formData.username, formData.password);
         
         if (result.success) {
-          navigate('/home');
+          setSuccess('Login successful! Redirecting...');
+          setTimeout(() => navigate('/home'), 1000);
         } else {
-          setError(result.error);
+          setError(result.error || 'Login failed');
         }
       } else {
-        // Register
-        if (!formData.name || !formData.username || !formData.password) {
-          setError('Please fill in all fields');
-          setLoading(false);
-          return;
-        }
-
-        if (formData.password.length < 6) {
-          setError('Password must be at least 6 characters');
-          setLoading(false);
-          return;
-        }
-
         const result = await register(formData.name, formData.username, formData.password);
         
         if (result.success) {
-          setSuccess(result.message);
+          setSuccess(result.message || 'Registration successful! Please login.');
           setIsLogin(true);
           setFormData({ name: '', username: '', password: '' });
         } else {
-          setError(result.error);
+          setError(result.error || 'Registration failed');
         }
       }
     } catch (err) {
-      setError('An unexpected error occurred');
+      setError('An unexpected error occurred. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -97,7 +116,7 @@ const Authentication = () => {
     <div className="auth-container">
       <div className="auth-box">
         <div className="auth-header">
-          <img src="/logo3.png" alt="Logo" className="auth-logo" />
+          <img src="/apna-logo.png" alt="Apna Video Call" className="auth-logo" onError={(e) => { e.target.style.display = 'none'; }} />
           <h2>{isLogin ? 'Welcome Back' : 'Create Account'}</h2>
           <p>{isLogin ? 'Sign in to continue' : 'Sign up to get started'}</p>
         </div>
@@ -114,6 +133,7 @@ const Authentication = () => {
                 onChange={handleChange}
                 placeholder="Enter your full name"
                 disabled={loading}
+                autoComplete="name"
               />
             </div>
           )}
@@ -128,6 +148,7 @@ const Authentication = () => {
               onChange={handleChange}
               placeholder="Enter your username"
               disabled={loading}
+              autoComplete="username"
             />
           </div>
 
@@ -141,11 +162,12 @@ const Authentication = () => {
               onChange={handleChange}
               placeholder="Enter your password"
               disabled={loading}
+              autoComplete={isLogin ? "current-password" : "new-password"}
             />
           </div>
 
-          {error && <div className="error-message">{error}</div>}
-          {success && <div className="success-message">{success}</div>}
+          {error && <ErrorMessage message={error} type="error" onClose={() => setError('')} />}
+          {success && <ErrorMessage message={success} type="success" onClose={() => setSuccess('')} />}
 
           <button 
             type="submit" 

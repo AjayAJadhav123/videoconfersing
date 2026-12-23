@@ -2,8 +2,43 @@
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: #1a1a1a;
+  background: radial-gradient(ellipse at center, #1b2735 0%, #090a0f 100%);
   color: white;
+  position: relative;
+}
+
+.videoContainer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: 
+    radial-gradient(2px 2px at 20px 30px, white, transparent),
+    radial-gradient(2px 2px at 60px 70px, white, transparent),
+    radial-gradient(1px 1px at 50px 50px, white, transparent),
+    radial-gradient(1px 1px at 130px 80px, white, transparent),
+    radial-gradient(2px 2px at 90px 10px, white, transparent);
+  background-size: 200px 200px;
+  opacity: 0.2;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.videoContainer::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 70%;
+  height: 70%;
+  background: radial-gradient(circle, rgba(102, 126, 234, 0.1) 0%, transparent 70%);
+  border-radius: 50%;
+  filter: blur(100px);
+  z-index: 0;
+  pointer-events: none;
 }
 
 .header {
@@ -11,20 +46,32 @@
   justify-content: space-between;
   align-items: center;
   padding: 15px 30px;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  z-index: 10;
+  position: relative;
 }
 
 .meetingInfo {
   display: flex;
   align-items: center;
   gap: 15px;
+  flex-wrap: wrap;
 }
 
 .meetingInfo h2 {
   font-size: 1.3rem;
   font-weight: 600;
   margin: 0;
+}
+
+.participantCount {
+  background: rgba(255, 255, 255, 0.15);
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  font-weight: 500;
 }
 
 .copyBtn {
@@ -59,6 +106,7 @@
   display: flex;
   position: relative;
   overflow: hidden;
+  z-index: 1;
 }
 
 .videoGrid {
@@ -79,6 +127,172 @@
   box-shadow: 0 4px 15px rgba(0, 0, 0, 0.3);
 }
 
+.connectingOverlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.7);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 15px;
+  z-index: 10;
+}
+
+.connectingOverlay span {
+  font-size: 1rem;
+  color: #ffffff;
+}
+
+.connectingContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  gap: 20px;
+  color: #ffffff;
+}
+
+.connectingContainer h2 {
+  font-size: 1.8rem;
+  margin: 0;
+}
+
+.connectingContainer p {
+  font-size: 1.1rem;
+  opacity: 0.8;
+}
+
+.spinner {
+  width: 50px;
+  height: 50px;
+  border: 4px solid rgba(102, 126, 234, 0.2);
+  border-top: 4px solid #667eea;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.errorContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100vh;
+  gap: 25px;
+  color: #ffffff;
+  padding: 40px 20px;
+  text-align: center;
+}
+
+.errorContainer h2 {
+  font-size: 2rem;
+  margin: 0;
+  color: #ff6b6b;
+}
+
+.errorContainer p {
+  font-size: 1.1rem;
+  max-width: 600px;
+  line-height: 1.6;
+  margin-bottom: 20px;
+}
+
+.errorDetails {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 20px 30px;
+  margin: 20px 0;
+  max-width: 600px;
+  text-align: left;
+}
+
+.errorDetails h3 {
+  font-size: 1.1rem;
+  margin: 0 0 15px 0;
+  color: #fff;
+}
+
+.errorDetails ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.errorDetails li {
+  padding: 8px 0;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.errorActions {
+  display: flex;
+  gap: 15px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.errorActions .btn {
+  padding: 12px 28px;
+  font-size: 1rem;
+  border-radius: 8px;
+  font-weight: 600;
+  background: #667eea;
+  color: white;
+  border: none;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.errorActions .btn:hover {
+  background: #5568d3;
+  transform: translateY(-2px);
+}
+
+.notificationBar {
+  position: fixed;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  max-width: 500px;
+  width: 90%;
+}
+
+.chatBadge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background: #e74c3c;
+  color: white;
+  border-radius: 50%;
+  min-width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: bold;
+  padding: 2px 6px;
+}
+
+.emptyChatMessage {
+  text-align: center;
+  padding: 40px 20px;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 0.95rem;
+}
+
 .video {
   width: 100%;
   height: 100%;
@@ -90,11 +304,31 @@
   position: absolute;
   bottom: 10px;
   left: 10px;
-  background: rgba(0, 0, 0, 0.7);
-  padding: 6px 12px;
+  right: 10px;
+  background: rgba(0, 0, 0, 0.8);
+  padding: 8px 12px;
   border-radius: 6px;
   font-size: 0.9rem;
   font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.userName {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statusBadge {
+  background: rgba(255, 255, 255, 0.15);
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  flex-shrink: 0;
 }
 
 .chatPanel {
@@ -212,52 +446,99 @@
 }
 
 .controls {
+  position: absolute;
+  bottom: 30px;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: 15px;
-  padding: 20px;
-  background: rgba(0, 0, 0, 0.5);
+  gap: 20px;
+  padding: 15px 30px;
+  background: rgba(30, 30, 30, 0.95);
   backdrop-filter: blur(10px);
+  border-radius: 50px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  z-index: 100;
 }
 
 .controlBtn {
-  background: rgba(255, 255, 255, 0.15);
-  color: white;
-  padding: 14px 24px;
-  border-radius: 10px;
-  font-size: 1rem;
-  font-weight: 500;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  color: white;
+  padding: 14px 18px;
+  border-radius: 12px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  min-width: 80px;
   transition: all 0.3s ease;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.controlIcon {
+  font-size: 1.5rem;
+  display: block;
+}
+
+.controlLabel {
+  font-size: 0.75rem;
+  font-weight: 400;
+  white-space: nowrap;
 }
 
 .controlBtn:hover {
-  background: rgba(255, 255, 255, 0.25);
-  transform: translateY(-2px);
+  background: rgba(255, 255, 255, 0.2);
+  transform: translateY(-3px);
+  border-color: rgba(255, 255, 255, 0.3);
 }
 
 .controlBtn.off {
-  background: #ff6b6b;
+  background: #e74c3c;
+  border-color: #c0392b;
 }
 
 .controlBtn.off:hover {
-  background: #ff5252;
+  background: #c0392b;
 }
 
 .controlBtn.active {
-  background: #51cf66;
+  background: #3498db;
+  border-color: #2980b9;
 }
 
 .controlBtn.active:hover {
-  background: #40c057;
+  background: #2980b9;
+}
+
+.controlBtn.endCall {
+  background: #e74c3c;
+  border-color: #c0392b;
+}
+
+.controlBtn.endCall:hover {
+  background: #c0392b;
+  transform: translateY(-3px);
+}
+
+@media (max-width: 1200px) {
+  .videoGrid {
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  }
+
+  .chatPanel {
+    width: 320px;
+  }
 }
 
 @media (max-width: 968px) {
   .videoGrid {
     grid-template-columns: 1fr;
+    padding: 8px;
   }
 
   .chatPanel {
@@ -273,12 +554,46 @@
   .controls {
     flex-wrap: wrap;
     gap: 10px;
+    padding: 12px 20px;
+    bottom: 20px;
   }
 
   .controlBtn {
     flex: 1;
-    min-width: 120px;
-    justify-content: center;
+    min-width: 100px;
+    padding: 12px 14px;
+  }
+
+  .controlIcon {
+    font-size: 1.3rem;
+  }
+
+  .controlLabel {
+    font-size: 0.7rem;
+  }
+}
+
+@media (max-width: 768px) {
+  .header {
+    padding: 12px 20px;
+  }
+
+  .meetingInfo h2 {
+    font-size: 1.1rem;
+  }
+
+  .copyBtn {
+    font-size: 0.85rem;
+    padding: 6px 12px;
+  }
+
+  .leaveBtn {
+    padding: 8px 18px;
+    font-size: 0.9rem;
+  }
+
+  .videoGrid {
+    gap: 8px;
   }
 }
 
@@ -292,14 +607,86 @@
   .meetingInfo {
     flex-direction: column;
     text-align: center;
+    gap: 8px;
+  }
+
+  .meetingInfo h2 {
+    font-size: 1rem;
+  }
+
+  .copyBtn,
+  .leaveBtn {
+    width: 100%;
+    text-align: center;
   }
 
   .chatPanel {
     max-width: 100%;
   }
 
+  .controls {
+    padding: 10px 15px;
+    gap: 8px;
+    bottom: 15px;
+    left: 10px;
+    right: 10px;
+    transform: none;
+    width: calc(100% - 20px);
+  }
+
   .controlBtn {
+    padding: 10px 8px;
+    min-width: 70px;
+    font-size: 0.8rem;
+  }
+
+  .controlIcon {
+    font-size: 1.2rem;
+  }
+
+  .controlLabel {
+    font-size: 0.65rem;
+  }
+
+  .chatMessages {
+    padding: 15px;
+  }
+
+  .chatInput {
+    padding: 12px 15px;
+  }
+}
+
+@media (max-width: 480px) {
+  .header {
+    padding: 10px;
+  }
+
+  .videoGrid {
+    padding: 5px;
+    gap: 5px;
+  }
+
+  .controlBtn {
+    padding: 8px 6px;
+    min-width: 60px;
+  }
+
+  .controlIcon {
+    font-size: 1.1rem;
+  }
+
+  .controlLabel {
+    font-size: 0.6rem;
+  }
+
+  .chatInput input {
     font-size: 0.9rem;
-    padding: 12px 16px;
+    padding: 8px 12px;
+  }
+
+  .chatInput button {
+    padding: 8px 16px;
+    font-size: 0.9rem;
   }
 }
