@@ -142,7 +142,7 @@ const Home = () => {
               <p>Create a new meeting room instantly</p>
               <button 
                 className="btn btn-primary"
-                onClick={handleCreateMeeting}
+                onClick={openCreateDialog}
               >
                 Create Meeting
               </button>
@@ -198,6 +198,105 @@ const Home = () => {
           </div>
         </div>
       </div>
+
+      {/* Create Meeting Dialog */}
+      {showCreateDialog && (
+        <div className="modal-overlay" onClick={closeCreateDialog}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Create New Meeting</h2>
+              <button className="modal-close" onClick={closeCreateDialog}>×</button>
+            </div>
+            <div className="modal-body">
+              <div className="form-group">
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={isPrivate}
+                    onChange={(e) => setIsPrivate(e.target.checked)}
+                  />
+                  <span>Private Meeting (Password Protected)</span>
+                </label>
+              </div>
+              
+              {isPrivate && (
+                <div className="form-group">
+                  <label htmlFor="password">Meeting Password</label>
+                  <input
+                    id="password"
+                    type="password"
+                    placeholder="Enter password (4-50 characters)"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="form-input"
+                    minLength={4}
+                    maxLength={50}
+                  />
+                  <small className="form-hint">Only people with the password can join</small>
+                </div>
+              )}
+              
+              {error && <div className="error-message">{error}</div>}
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-secondary" onClick={closeCreateDialog}>
+                Cancel
+              </button>
+              <button 
+                className="btn btn-primary" 
+                onClick={handleCreateMeeting}
+                disabled={loading || (isPrivate && (!password || password.length < 4))}
+              >
+                {loading ? 'Creating...' : 'Create Meeting'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Join Meeting with Password Dialog */}
+      {showJoinDialog && (
+        <div className="modal-overlay" onClick={closeJoinDialog}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>Private Meeting</h2>
+              <button className="modal-close" onClick={closeJoinDialog}>×</button>
+            </div>
+            <div className="modal-body">
+              <p>This meeting is password protected</p>
+              <div className="form-group">
+                <label htmlFor="joinPassword">Enter Password</label>
+                <input
+                  id="joinPassword"
+                  type="password"
+                  placeholder="Meeting password"
+                  value={joinPassword}
+                  onChange={(e) => setJoinPassword(e.target.value)}
+                  className="form-input"
+                  onKeyPress={(e) => {
+                    if (e.key === 'Enter' && joinPassword.trim()) {
+                      handleJoinMeeting(e);
+                    }
+                  }}
+                />
+              </div>
+              {error && <div className="error-message">{error}</div>}
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-secondary" onClick={closeJoinDialog}>
+                Cancel
+              </button>
+              <button 
+                className="btn btn-primary" 
+                onClick={handleJoinMeeting}
+                disabled={loading || !joinPassword.trim()}
+              >
+                {loading ? 'Joining...' : 'Join Meeting'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -48,11 +48,10 @@ const meetingSchema = new Schema(
 );
 
 // Hash password before saving if it's set
-meetingSchema.pre('save', async function(next) {
+meetingSchema.pre('save', async function() {
     if (this.isModified('password') && this.password) {
         this.password = await bcrypt.hash(this.password, 10);
     }
-    next();
 });
 
 // Method to verify meeting password

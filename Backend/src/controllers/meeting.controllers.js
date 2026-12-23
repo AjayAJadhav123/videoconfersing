@@ -1,6 +1,5 @@
 import { Meeting } from "../models/meeting.model.js";
 import { User } from "../models/user.model.js";
-import validator from "validator";
 
 // Generate a secure meeting code
 const generateMeetingCode = () => {
