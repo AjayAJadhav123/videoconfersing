@@ -60,12 +60,14 @@
   backdrop-filter: blur(10px);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  animation: slideDown 0.6s ease-out;
 }
 
 .landing-brand {
   display: flex;
   align-items: center;
   cursor: pointer;
+  animation: slideInLeft 0.7s ease-out;
 }
 
 .brand-logo-img {
@@ -73,17 +75,19 @@
   width: auto;
   max-width: 280px;
   object-fit: contain;
-  transition: transform 0.3s ease;
+  transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
 }
 
 .brand-logo-img:hover {
   transform: scale(1.05);
+  filter: brightness(1.1) drop-shadow(0 4px 12px rgba(102, 126, 234, 0.3));
 }
 
 .landing-nav-links {
   display: flex;
   gap: 15px;
   align-items: center;
+  animation: slideInRight 0.7s ease-out;
 }
 
 .nav-link-btn {
@@ -94,14 +98,32 @@
   padding: 10px 20px;
   border: 1px solid rgba(255, 255, 255, 0.2);
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
   border-radius: 8px;
+  position: relative;
 }
 
 .nav-link-btn:hover {
   color: #fff;
   background: rgba(102, 126, 234, 0.3);
   border-color: rgba(102, 126, 234, 0.5);
+  transform: translateY(-2px);
+}
+
+.nav-link-btn::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+  transition: width 0.3s ease;
+  border-radius: 1px;
+}
+
+.nav-link-btn:hover::after {
+  width: 100%;
 }
 
 .nav-link-btn.login-btn {
@@ -114,8 +136,8 @@
 
 .nav-link-btn.login-btn:hover {
   background: linear-gradient(135deg, #5568d3 0%, #653a89 100%);
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+  transform: translateY(-3px);
+  box-shadow: 0 8px 20px rgba(102, 126, 234, 0.5);
 }
 
 .landing-content {
@@ -147,6 +169,7 @@
   font-weight: 500;
   margin-bottom: 25px;
   border: 1px solid rgba(102, 126, 234, 0.5);
+  animation: slideInLeft 0.7s ease-out 0.1s both;
 }
 
 .landing-title {
@@ -157,11 +180,25 @@
   color: #ffffff;
   letter-spacing: -1px;
   text-shadow: 2px 2px 10px rgba(0, 0, 0, 0.5);
+  animation: slideInLeft 0.7s ease-out 0.2s both;
 }
 
 .highlight-purple {
   color: #a78bfa;
   position: relative;
+  display: inline-block;
+}
+
+.highlight-purple::after {
+  content: '';
+  position: absolute;
+  bottom: -5px;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+  border-radius: 2px;
+  opacity: 0.6;
 }
 
 .landing-subtitle {
@@ -171,6 +208,7 @@
   color: rgba(255, 255, 255, 0.9);
   font-weight: 400;
   text-shadow: 1px 1px 5px rgba(0, 0, 0, 0.5);
+  animation: slideInLeft 0.7s ease-out 0.3s both;
 }
 
 .cta-buttons {
@@ -178,6 +216,7 @@
   gap: 15px;
   margin-bottom: 40px;
   flex-wrap: wrap;
+  animation: slideInLeft 0.7s ease-out 0.4s both;
 }
 
 .btn {
@@ -187,10 +226,27 @@
   font-weight: 600;
   border: none;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.btn::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
+  transition: left 0.5s ease;
+}
+
+.btn:hover::before {
+  left: 100%;
 }
 
 .btn-get-started {
@@ -201,7 +257,7 @@
 
 .btn-get-started:hover {
   transform: translateY(-3px);
-  box-shadow: 0 8px 25px rgba(102, 126, 234, 0.5);
+  box-shadow: 0 12px 35px rgba(102, 126, 234, 0.6);
 }
 
 .btn-secondary {
@@ -214,13 +270,14 @@
   background: #6366f1;
   color: #ffffff;
   transform: translateY(-3px);
-  box-shadow: 0 4px 15px rgba(99, 102, 241, 0.3);
+  box-shadow: 0 8px 20px rgba(99, 102, 241, 0.4);
 }
 
 .features-list {
   display: flex;
   gap: 25px;
   flex-wrap: wrap;
+  animation: slideInLeft 0.7s ease-out 0.5s both;
 }
 
 .feature-item {
@@ -231,6 +288,12 @@
   font-size: 0.95rem;
   font-weight: 500;
   text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.5);
+  transition: all 0.3s ease;
+}
+
+.feature-item:hover {
+  transform: translateX(5px);
+  color: #a78bfa;
 }
 
 .feature-icon {
@@ -238,6 +301,11 @@
   font-weight: bold;
   font-size: 1.1rem;
   text-shadow: 0 0 10px rgba(16, 185, 129, 0.5);
+  transition: transform 0.3s ease;
+}
+
+.feature-item:hover .feature-icon {
+  transform: scale(1.2) rotate(10deg);
 }
 
 .landing-image {
@@ -255,6 +323,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  animation: slideInRight 0.7s ease-out 0.3s both;
 }
 
 .hero-image {
@@ -263,64 +332,36 @@
   height: auto;
   object-fit: contain;
   object-position: center;
-  filter: drop-shadow(0 20px 40px rgba(99, 102, 241, 0.15));
-  animation: float 4s ease-in-out infinite;
+  border-radius: 16px;
+  animation: imageFloatIn 0.8s ease-out, imageFloat 4s ease-in-out 0.8s infinite;
+  filter: drop-shadow(0 20px 40px rgba(102, 126, 234, 0.3));
+  transition: all 0.4s cubic-bezier(0.25, 0.46, 0.45, 0.94);
   position: relative;
-  z-index: 1;
-}
-
-.floating-card {
-  position: absolute;
-  background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(10px);
-  padding: 12px 20px;
-  border-radius: 12px;
-  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.5);
-  border: 1px solid rgba(167, 139, 250, 0.3);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  animation: floatCard 3s ease-in-out infinite;
   z-index: 2;
 }
 
-.card-1 {
-  top: 15%;
-  right: -10%;
-  animation-delay: 0s;
+.hero-image:hover {
+  filter: drop-shadow(0 30px 60px rgba(102, 126, 234, 0.6));
+  transform: scale(1.03);
 }
 
-.card-2 {
-  bottom: 20%;
-  left: -5%;
-  animation-delay: 1.5s;
+@keyframes imageFloatIn {
+  from {
+    opacity: 0;
+    transform: translateY(30px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
-.card-icon {
-  font-size: 1.5rem;
-}
-
-.card-text {
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: #ffffff;
-}
-
-@keyframes float {
+@keyframes imageFloat {
   0%, 100% {
     transform: translateY(0px);
   }
   50% {
-    transform: translateY(-20px);
-  }
-}
-
-@keyframes floatCard {
-  0%, 100% {
-    transform: translateY(0px);
-  }
-  50% {
-    transform: translateY(-10px);
+    transform: translateY(-15px);
   }
 }
 
@@ -342,6 +383,7 @@
 @media (max-width: 1024px) {
   .landing-navbar {
     padding: 20px 40px;
+    animation: slideDown 0.6s ease-out;
   }
 
   .brand-logo-img {
@@ -376,10 +418,19 @@
 
   .landing-image {
     max-width: 450px;
+    width: 100%;
   }
 
-  .floating-card {
-    display: none;
+  .hero-image {
+    max-width: 450px;
+  }
+
+  .hero-badge,
+  .landing-title,
+  .landing-subtitle,
+  .cta-buttons,
+  .features-list {
+    animation-delay: 0s !important;
   }
 }
 
@@ -447,10 +498,12 @@
 
   .landing-image {
     max-width: 100%;
+    width: 100%;
   }
 
   .hero-image {
-    max-width: 350px;
+    max-width: 100%;
+    width: 100%;
   }
 }
 

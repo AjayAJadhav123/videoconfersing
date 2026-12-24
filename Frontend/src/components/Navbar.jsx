@@ -42,6 +42,13 @@ const Icons = {
       <rect x="17" y="17" width="4" height="4" />
     </svg>
   ),
+  Globe: (props) => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+      <path d="M2 12h20" />
+    </svg>
+  ),
 };
 
 const Navbar = () => {
@@ -49,7 +56,17 @@ const Navbar = () => {
   const { isAuthenticated, user, logout, createMeeting } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [openDropdown, setOpenDropdown] = useState(null);
+  const [selectedLanguage, setSelectedLanguage] = useState('English');
   const dropdownRef = useRef(null);
+
+  const languages = [
+    { code: 'en', name: 'English' },
+    { code: 'hi', name: 'Hindi' },
+    { code: 'es', name: 'Spanish' },
+    { code: 'fr', name: 'French' },
+    { code: 'de', name: 'German' },
+    { code: 'zh', name: 'Chinese' },
+  ];
 
   // Close mobile menu when clicking outside
   useEffect(() => {
@@ -80,14 +97,7 @@ const Navbar = () => {
     }
   };
 
-  const handleJoinMeeting = () => {
-    if (!isAuthenticated) {
-      navigate('/auth');
-      return;
-    }
-    // Open join meeting dialog or navigate to home with join dialog
-    navigate('/home');
-  };
+
 
   const toggleDropdown = (dropdown) => {
     setOpenDropdown(openDropdown === dropdown ? null : dropdown);
@@ -101,6 +111,11 @@ const Navbar = () => {
   const handleNavClick = (path) => {
     navigate(path);
     closeDropdown();
+  };
+
+  const handleLanguageChange = (languageName) => {
+    setSelectedLanguage(languageName);
+    setOpenDropdown(null);
   };
 
   // Dropdown data
@@ -259,6 +274,35 @@ const Navbar = () => {
             <button className="navbar-link" onClick={() => navigate('/home')}>
               Support
             </button>
+
+            {/* Language Selector */}
+            <div
+              className="navbar-dropdown"
+              onMouseEnter={() => toggleDropdown('language')}
+              onMouseLeave={() => setOpenDropdown(null)}
+            >
+              <button className="navbar-link navbar-language-btn">
+                <Icons.Globe className="language-globe-icon" />
+                {selectedLanguage}
+                <Icons.ChevronDown className="dropdown-icon" />
+              </button>
+              {openDropdown === 'language' && (
+                <div className="dropdown-menu dropdown-menu-right">
+                  {languages.map((lang, index) => (
+                    <button
+                      key={index}
+                      className={`dropdown-item ${selectedLanguage === lang.name ? 'selected' : ''}`}
+                      onClick={() => handleLanguageChange(lang.name)}
+                    >
+                      {lang.name}
+                      {selectedLanguage === lang.name && (
+                        <span className="language-checkmark">✓</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Auth Buttons */}
@@ -416,6 +460,36 @@ const Navbar = () => {
           <button className="mobile-dropdown-toggle" onClick={() => handleNavClick('/home')}>
             Support
           </button>
+
+          {/* Mobile Language Selector */}
+          <div className="mobile-dropdown">
+            <button
+              className="mobile-dropdown-toggle"
+              onClick={() => toggleDropdown('language')}
+            >
+              <Icons.Globe className="language-globe-icon" />
+              {selectedLanguage}
+              <Icons.ChevronDown
+                className={`dropdown-icon ${openDropdown === 'language' ? 'open' : ''}`}
+              />
+            </button>
+            {openDropdown === 'language' && (
+              <div className="mobile-dropdown-menu">
+                {languages.map((lang, index) => (
+                  <button
+                    key={index}
+                    className={`mobile-dropdown-item ${selectedLanguage === lang.name ? 'selected' : ''}`}
+                    onClick={() => handleLanguageChange(lang.name)}
+                  >
+                    {lang.name}
+                    {selectedLanguage === lang.name && (
+                      <span className="language-checkmark">✓</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           {/* Mobile Auth Buttons */}
           <div className="mobile-auth-buttons">

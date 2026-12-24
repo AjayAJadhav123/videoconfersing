@@ -66,15 +66,7 @@ const Landing = () => {
 
         <div className="landing-image">
           <div className="image-wrapper">
-            <img src="/mobile.png" alt="Video conferencing illustration" className="hero-image" />
-            <div className="floating-card card-1">
-              <div className="card-icon">🎥</div>
-              <div className="card-text">HD Video Call</div>
-            </div>
-            <div className="floating-card card-2">
-              <div className="card-icon">🔒</div>
-              <div className="card-text">Secure Connection</div>
-            </div>
+            <img src="/image.png" alt="Video conferencing grid" className="hero-image" />
           </div>
         </div>
       </div>

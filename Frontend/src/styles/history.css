@@ -58,6 +58,7 @@
   text-align: center;
   color: white;
   margin-bottom: 50px;
+  animation: slideUp 0.8s ease-out 0.2s both;
 }
 
 .history-header h1 {
@@ -109,6 +110,8 @@
   border-radius: 20px;
   padding: 80px 40px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+  border: 1px solid rgba(102, 126, 234, 0.1);
+  animation: slideUp 0.8s ease-out 0.3s both;
 }
 
 .empty-icon {
@@ -143,12 +146,15 @@
   justify-content: space-between;
   align-items: center;
   box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
-  transition: all 0.3s ease;
+  transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  border: 1px solid rgba(102, 126, 234, 0.1);
+  animation: slideUp 0.6s ease-out;
 }
 
 .meeting-card:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.15);
+  transform: translateY(-5px);
+  box-shadow: 0 12px 30px rgba(102, 126, 234, 0.2);
+  border-color: rgba(102, 126, 234, 0.3);
 }
 
 .meeting-info {
@@ -168,6 +174,12 @@
   justify-content: center;
   border-radius: 12px;
   flex-shrink: 0;
+  animation: float 3s ease-in-out infinite;
+  transition: transform 0.3s ease;
+}
+
+.meeting-card:hover .meeting-icon {
+  transform: scale(1.1);
 }
 
 .meeting-details h3 {
@@ -201,11 +213,12 @@
   font-size: 1rem;
   font-weight: 600;
   flex-shrink: 0;
+  transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
 }
 
 .meeting-card .btn-secondary:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 5px 15px rgba(102, 126, 234, 0.3);
+  transform: translateY(-3px);
+  box-shadow: 0 8px 20px rgba(102, 126, 234, 0.4);
 }
 
 @media (max-width: 1024px) {
