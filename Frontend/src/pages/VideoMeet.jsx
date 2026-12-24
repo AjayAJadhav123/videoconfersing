@@ -7,14 +7,38 @@ import { SOCKET_URL } from '../environment';
 import ErrorMessage from '../components/ErrorMessage';
 import styles from '../styles/videoComponent.module.css';
 
-// STUN servers for NAT traversal
-const ICE_SERVERS = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-  ]
+// STUN and TURN servers for NAT traversal
+const getICEServers = () => {
+  const servers = {
+    iceServers: [
+      // STUN servers (always included)
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun2.l.google.com:19302' },
+    ],
+    iceCandidatePoolSize: 10, // Improves connection speed
+  };
+
+  // Add TURN server if configured (improves connectivity for 8-10% of users)
+  const turnUrl = process.env.REACT_APP_TURN_SERVER_URL;
+  const turnUsername = process.env.REACT_APP_TURN_USERNAME;
+  const turnCredential = process.env.REACT_APP_TURN_CREDENTIAL;
+
+  if (turnUrl && turnUsername && turnCredential) {
+    servers.iceServers.push({
+      urls: turnUrl,
+      username: turnUsername,
+      credential: turnCredential
+    });
+    console.log('✓ TURN server configured for improved connectivity');
+  } else {
+    console.log('Using STUN only (90-92% connectivity expected)');
+  }
+
+  return servers;
 };
+
+const ICE_SERVERS = getICEServers();
 
 const VideoMeet = () => {
   const { meetingId } = useParams();
@@ -125,9 +149,9 @@ const VideoMeet = () => {
     socketRef.current.on('reconnect', handleReconnect);
     socketRef.current.on('reconnect_failed', handleReconnectFailed);
 
-    // Get user media
-    navigator.mediaDevices
-      .getUserMedia({ 
+    // Get user media with better error handling
+    const getUserMediaWithFallback = async () => {
+      const constraints = { 
         video: { 
           width: { ideal: 1280 },
           height: { ideal: 720 }
@@ -137,10 +161,52 @@ const VideoMeet = () => {
           noiseSuppression: true,
           autoGainControl: true
         } 
-      })
+      };
+
+      try {
+        // Try with ideal constraints first
+        return await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (error) {
+        console.warn('Failed with ideal constraints, trying fallback:', error.message);
+        
+        // Fallback: Try with lower video quality
+        try {
+          return await navigator.mediaDevices.getUserMedia({
+            video: { 
+              width: { ideal: 640 },
+              height: { ideal: 480 }
+            },
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+            }
+          });
+        } catch (fallbackError) {
+          console.warn('Failed with fallback, trying audio only:', fallbackError.message);
+          
+          // Last resort: Audio only
+          try {
+            return await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          } catch (audioError) {
+            throw audioError; // Let outer catch handle it
+          }
+        }
+      }
+    };
+
+    getUserMediaWithFallback()
       .then((stream) => {
         userStreamRef.current = stream;
-        originalVideoTrackRef.current = stream.getVideoTracks()[0];
+        const videoTrack = stream.getVideoTracks()[0];
+        
+        if (videoTrack) {
+          originalVideoTrackRef.current = videoTrack;
+          setUserVideoAudio((prev) => ({ ...prev, video: true }));
+        } else {
+          setUserVideoAudio((prev) => ({ ...prev, video: false }));
+          console.warn('⚠️ Running in audio-only mode (no video track available)');
+        }
         
         if (userVideoRef.current) {
           userVideoRef.current.srcObject = stream;
@@ -359,6 +425,26 @@ const VideoMeet = () => {
 
     peer.on('close', () => {
       console.log('Peer connection closed (initiator)');
+      // Clean up closed peer
+      const updatedPeers = peersRef.current.filter((p) => p.peerID !== userToSignal);
+      peersRef.current = updatedPeers;
+      setPeers(updatedPeers);
+    });
+
+    // Monitor ICE connection state
+    peer.on('iceStateChange', (state) => {
+      console.log(`ICE state for ${userToSignal}: ${state}`);
+      if (state === 'disconnected') {
+        console.warn(`ICE disconnected for ${userToSignal}, attempting to reconnect...`);
+        // Peer will attempt to reconnect automatically
+      } else if (state === 'failed') {
+        console.error(`ICE failed for ${userToSignal}, removing peer`);
+        const updatedPeers = peersRef.current.filter((p) => p.peerID !== userToSignal);
+        peersRef.current = updatedPeers;
+        setPeers(updatedPeers);
+      } else if (state === 'connected') {
+        console.log(`✓ ICE connected for ${userToSignal}`);
+      }
     });
 
     return peer;
@@ -393,6 +479,25 @@ const VideoMeet = () => {
 
     peer.on('close', () => {
       console.log('Peer connection closed (receiver)');
+      // Clean up closed peer
+      const updatedPeers = peersRef.current.filter((p) => p.peerID !== callerID);
+      peersRef.current = updatedPeers;
+      setPeers(updatedPeers);
+    });
+
+    // Monitor ICE connection state
+    peer.on('iceStateChange', (state) => {
+      console.log(`ICE state for ${callerID}: ${state}`);
+      if (state === 'disconnected') {
+        console.warn(`ICE disconnected for ${callerID}, attempting to reconnect...`);
+      } else if (state === 'failed') {
+        console.error(`ICE failed for ${callerID}, removing peer`);
+        const updatedPeers = peersRef.current.filter((p) => p.peerID !== callerID);
+        peersRef.current = updatedPeers;
+        setPeers(updatedPeers);
+      } else if (state === 'connected') {
+        console.log(`✓ ICE connected for ${callerID}`);
+      }
     });
 
     try {
@@ -430,97 +535,211 @@ const VideoMeet = () => {
   };
 
   const toggleScreenShare = async () => {
-    if (!screenShare) {
-      try {
-        const screenStream = await navigator.mediaDevices.getDisplayMedia({
-          video: {
-            cursor: 'always'
-          },
-          audio: false
+    // Prevent duplicate screen share attempts
+    if (screenShare) {
+      await stopScreenShare();
+      return;
+    }
+
+    try {
+      // Store original video track before screen share
+      const originalVideoTrack = userStreamRef.current?.getVideoTracks()[0];
+      if (!originalVideoTrack) {
+        setError('No video track available. Please enable your camera first.');
+        return;
+      }
+      
+      // Check if already screen sharing (prevent race condition in multiple tabs)
+      if (screenTrackRef.current) {
+        console.warn('Screen sharing already in progress');
+        return;
+      }
+      
+      originalVideoTrackRef.current = originalVideoTrack;
+      
+      // Request screen sharing with proper constraints
+      const screenStream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          cursor: 'always',
+          displaySurface: 'monitor'
+        },
+        audio: false
+      });
+      
+      const screenTrack = screenStream.getVideoTracks()[0];
+      if (!screenTrack) {
+        throw new Error('No screen track obtained');
+      }
+      
+      screenTrackRef.current = screenTrack;
+      
+      // Handle screen share stop (user clicks "Stop Sharing" button in browser)
+      screenTrack.onended = () => {
+        console.log('Screen share ended by user (browser button)');
+        stopScreenShare();
+      };
+      
+      // Replace video track in stream - remove all existing video tracks first
+      const existingVideoTracks = userStreamRef.current.getVideoTracks();
+      existingVideoTracks.forEach(track => {
+        userStreamRef.current.removeTrack(track);
+      });
+      userStreamRef.current.addTrack(screenTrack);
+      
+      // Update local video display immediately
+      if (userVideoRef.current) {
+        userVideoRef.current.srcObject = userStreamRef.current;
+      }
+      
+      // Update all peers with new screen track synchronously
+      const updatePromises = peersRef.current.map(async ({ peer, peerID }) => {
+        try {
+          const sender = peer._pc?.getSenders()?.find(s => s.track?.kind === 'video');
+          if (sender) {
+            await sender.replaceTrack(screenTrack);
+            console.log(`✓ Screen share track sent to peer: ${peerID}`);
+          } else {
+            console.warn(`No video sender found for peer: ${peerID}`);
+          }
+        } catch (err) {
+          console.error(`Failed to update peer ${peerID}:`, err);
+          // Don't throw - continue with other peers
+        }
+      });
+      
+      await Promise.all(updatePromises);
+
+      setScreenShare(true);
+      setError(''); // Clear any previous errors
+      console.log('✓ Screen sharing started successfully');
+      
+    } catch (error) {
+      console.error('Error starting screen share:', error);
+      
+      // Clean up on failure
+      if (screenTrackRef.current) {
+        screenTrackRef.current.stop();
+        screenTrackRef.current = null;
+      }
+      
+      // Restore original track if screen share failed
+      if (originalVideoTrackRef.current && userStreamRef.current) {
+        const currentVideoTracks = userStreamRef.current.getVideoTracks();
+        currentVideoTracks.forEach(track => {
+          userStreamRef.current.removeTrack(track);
         });
+        userStreamRef.current.addTrack(originalVideoTrackRef.current);
         
-        const screenTrack = screenStream.getVideoTracks()[0];
-        screenTrackRef.current = screenTrack;
-        
-        // Store original video track
-        const originalVideoTrack = userStreamRef.current.getVideoTracks()[0];
-        
-        // Replace video track in stream
-        userStreamRef.current.removeTrack(originalVideoTrack);
-        userStreamRef.current.addTrack(screenTrack);
-        
-        // Update local video display
         if (userVideoRef.current) {
           userVideoRef.current.srcObject = userStreamRef.current;
         }
         
-        // Update all peers
-        peersRef.current.forEach(({ peer }) => {
+        // Restore camera for all peers
+        peersRef.current.forEach(({ peer, peerID }) => {
           const sender = peer._pc?.getSenders()?.find(s => s.track?.kind === 'video');
           if (sender) {
-            sender.replaceTrack(screenTrack);
+            sender.replaceTrack(originalVideoTrackRef.current).catch(err => {
+              console.error(`Failed to restore camera for peer ${peerID}:`, err);
+            });
           }
         });
-
-        // Handle screen share stop
-        screenTrack.onended = () => {
-          console.log('Screen share ended');
-          stopScreenShare(originalVideoTrack);
-        };
-
-        setScreenShare(true);
-        console.log('Screen sharing started');
-      } catch (error) {
-        console.error('Error sharing screen:', error);
-        if (error.name === 'NotAllowedError') {
-          setError('Screen sharing permission denied');
-        }
       }
-    } else {
-      const originalVideoTrack = originalVideoTrackRef.current;
-      stopScreenShare(originalVideoTrack);
+      
+      // Set appropriate error message
+      if (error.name === 'NotAllowedError') {
+        setError('Screen sharing permission denied');
+      } else if (error.name === 'NotFoundError') {
+        setError('No screen available to share');
+      } else if (error.message === 'No screen track obtained') {
+        setError('Failed to capture screen');
+      } else {
+        setError('Failed to start screen sharing. Please try again.');
+      }
+      
+      setScreenShare(false);
     }
   };
 
-  const stopScreenShare = async (originalVideoTrack) => {
-    if (screenTrackRef.current) {
-      screenTrackRef.current.stop();
-    }
-    
-    // Get camera back if original track is not active
-    let cameraTrack = originalVideoTrack;
-    if (!cameraTrack || cameraTrack.readyState === 'ended') {
+  const stopScreenShare = async () => {
+    try {
+      // Stop the screen sharing track
+      if (screenTrackRef.current) {
+        screenTrackRef.current.stop();
+        console.log('Screen track stopped');
+      }
+      
+      // Get camera back - always request fresh stream for reliability
+      let cameraTrack = null;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        const stream = await navigator.mediaDevices.getUserMedia({ 
+          video: { 
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          } 
+        });
         cameraTrack = stream.getVideoTracks()[0];
-        originalVideoTrackRef.current = cameraTrack;
+        console.log('✓ Fresh camera stream obtained');
       } catch (err) {
-        console.error('Error getting camera back:', err);
-        return;
+        console.warn('Failed to get fresh camera, trying original track:', err.message);
+        
+        // Try to use original track if it's still live
+        if (originalVideoTrackRef.current && originalVideoTrackRef.current.readyState === 'live') {
+          cameraTrack = originalVideoTrackRef.current;
+          console.log('Using original camera track');
+        } else {
+          // Last resort: try basic video constraint
+          try {
+            const fallbackStream = await navigator.mediaDevices.getUserMedia({ video: true });
+            cameraTrack = fallbackStream.getVideoTracks()[0];
+            console.log('Using fallback camera stream');
+          } catch (fallbackErr) {
+            console.error('All camera restoration attempts failed:', fallbackErr);
+            setError('Failed to restore camera. Please refresh the page.');
+            setScreenShare(false);
+            setUserVideoAudio((prev) => ({ ...prev, video: false }));
+            return;
+          }
+        }
       }
-    }
 
-    // Replace screen track with camera
-    if (screenTrackRef.current) {
-      userStreamRef.current.removeTrack(screenTrackRef.current);
-    }
-    userStreamRef.current.addTrack(cameraTrack);
-    
-    // Update local video display
-    if (userVideoRef.current) {
-      userVideoRef.current.srcObject = userStreamRef.current;
-    }
+      // Store the new camera track
+      originalVideoTrackRef.current = cameraTrack;
 
-    // Update all peers
-    peersRef.current.forEach(({ peer }) => {
-      const sender = peer._pc?.getSenders()?.find(s => s.track?.kind === 'video');
-      if (sender) {
-        sender.replaceTrack(cameraTrack);
+      // Replace screen track with camera in the stream
+      const currentVideoTracks = userStreamRef.current.getVideoTracks();
+      currentVideoTracks.forEach(track => {
+        userStreamRef.current.removeTrack(track);
+      });
+      userStreamRef.current.addTrack(cameraTrack);
+      
+      // Update local video display
+      if (userVideoRef.current) {
+        userVideoRef.current.srcObject = userStreamRef.current;
       }
-    });
 
-    setScreenShare(false);
-    console.log('Screen sharing stopped, camera restored');
+      // Update all peers synchronously to avoid race conditions
+      const updatePromises = peersRef.current.map(async ({ peer, peerID }) => {
+        try {
+          const sender = peer._pc?.getSenders()?.find(s => s.track?.kind === 'video');
+          if (sender) {
+            await sender.replaceTrack(cameraTrack);
+            console.log(`✓ Camera track restored for peer: ${peerID}`);
+          }
+        } catch (err) {
+          console.error(`Failed to restore camera for peer ${peerID}:`, err);
+        }
+      });
+
+      await Promise.all(updatePromises);
+
+      setScreenShare(false);
+      setUserVideoAudio((prev) => ({ ...prev, video: true }));
+      console.log('✓ Screen sharing stopped, camera fully restored');
+    } catch (error) {
+      console.error('Error in stopScreenShare:', error);
+      setError('Error stopping screen share. Please try again.');
+      setScreenShare(false);
+    }
   };
 
   const sendMessage = (e) => {

@@ -6,6 +6,8 @@ import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import userRoutes from "./routes/users.routes.js";
 import meetingRoutes from "./routes/meeting.routes.js";
+import chatbotRoutes from "./routes/chatbot.routes.js";
+import transcriptionRoutes from "./routes/transcription.routes.js";
 
 const app = express();
 const server = createServer(app);
@@ -69,6 +71,8 @@ app.use("/api/", apiLimiter);
 // API Routes
 app.use("/api/users", userRoutes);
 app.use("/api/meetings", meetingRoutes);
+app.use("/api/chatbot", chatbotRoutes);
+app.use("/api/transcription", transcriptionRoutes);
 
 // Health check endpoint
 app.get("/health", (req, res) => {
@@ -101,31 +105,76 @@ const start = async () => {
         const isProduction = process.env.NODE_ENV === 'production';
         const mongoUri = process.env.MONGODB_URI;
         
-        if (isProduction && !mongoUri) {
-            console.error("MONGODB_URI environment variable is required in production");
-            process.exit(1);
+        // Strict production check - no fallback to local MongoDB
+        if (isProduction) {
+            if (!mongoUri) {
+                console.error("❌ MONGODB_URI environment variable is required in production");
+                console.error("Please configure MongoDB Atlas connection string");
+                process.exit(1);
+            }
+            
+            if (mongoUri.includes('127.0.0.1') || mongoUri.includes('localhost')) {
+                console.error("❌ Local MongoDB detected in production mode");
+                console.error("Please use MongoDB Atlas or remote MongoDB instance");
+                process.exit(1);
+            }
         }
         
         // Use provided URI or default to local in development
         const connectionString = mongoUri || "mongodb://127.0.0.1:27017/videoconference";
         
-        if (!mongoUri && isProduction) {
-            console.error("WARNING: Using local MongoDB in production is not recommended");
-        }
-        
         const connectionDb = await mongoose.connect(connectionString);
-        console.log(`MONGO Connected DB Host: ${connectionDb.connection.host}`);
+        console.log(`✓ MONGO Connected DB Host: ${connectionDb.connection.host}`);
         
         server.listen(app.get("port"), () => {
-            console.log(`Server is running on port ${app.get("port")}`);
-            console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
-            console.log(`Allowed CORS origins: ${allowedOrigins.join(', ')}`);
+            console.log(`✓ Server is running on port ${app.get("port")}`);
+            console.log(`✓ Environment: ${process.env.NODE_ENV || 'development'}`);
+            console.log(`✓ Allowed CORS origins: ${allowedOrigins.join(', ')}`);
+            
+            if (isProduction) {
+                console.log('✓ Production mode enabled');
+                console.log('✓ Local MongoDB fallback disabled');
+            }
         });
     } catch (error) {
-        console.error("MongoDB Connection Error:", error.message);
+        console.error("❌ MongoDB Connection Error:", error.message);
         console.error("Please check your MongoDB connection and try again");
         process.exit(1);
     }
 };
+
+// Graceful shutdown handlers
+const gracefulShutdown = (signal) => {
+    console.log(`\n${signal} received. Starting graceful shutdown...`);
+    
+    server.close(() => {
+        console.log('✓ HTTP server closed');
+        
+        mongoose.connection.close(false, () => {
+            console.log('✓ MongoDB connection closed');
+            process.exit(0);
+        });
+    });
+    
+    // Force shutdown after 10 seconds
+    setTimeout(() => {
+        console.error('⚠️  Forced shutdown after 10 seconds');
+        process.exit(1);
+    }, 10000);
+};
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+// Handle uncaught exceptions
+process.on('uncaughtException', (error) => {
+    console.error('❌ Uncaught Exception:', error);
+    process.exit(1);
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+    console.error('❌ Unhandled Rejection at:', promise, 'reason:', reason);
+    process.exit(1);
+});
 
 start();

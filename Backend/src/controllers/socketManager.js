@@ -13,6 +13,64 @@ let connections = {};
 let messages = {};
 let timeOnline = {};
 
+// Rate limiting configuration
+const RATE_LIMITS = {
+    'join-call': parseInt(process.env.SOCKET_RATE_LIMIT_JOIN) || 5,     // 5 per minute
+    'signal': parseInt(process.env.SOCKET_RATE_LIMIT_SIGNAL) || 120,    // 120 per minute
+    'chat-message': parseInt(process.env.SOCKET_RATE_LIMIT_CHAT) || 30  // 30 per minute
+};
+
+const RATE_WINDOW_MS = 60000; // 1 minute
+const rateLimitTrackers = new Map(); // socketId -> { eventType -> { count, resetTime } }
+
+// Rate limiting helper
+const checkRateLimit = (socketId, eventType) => {
+    if (!rateLimitTrackers.has(socketId)) {
+        rateLimitTrackers.set(socketId, {});
+    }
+    
+    const socketLimits = rateLimitTrackers.get(socketId);
+    const now = Date.now();
+    
+    if (!socketLimits[eventType]) {
+        socketLimits[eventType] = {
+            count: 0,
+            resetTime: now + RATE_WINDOW_MS
+        };
+    }
+    
+    const tracker = socketLimits[eventType];
+    
+    // Reset if window expired
+    if (now > tracker.resetTime) {
+        tracker.count = 0;
+        tracker.resetTime = now + RATE_WINDOW_MS;
+    }
+    
+    tracker.count++;
+    
+    const limit = RATE_LIMITS[eventType] || 100;
+    
+    if (tracker.count > limit) {
+        return {
+            allowed: false,
+            remaining: 0,
+            resetIn: Math.ceil((tracker.resetTime - now) / 1000)
+        };
+    }
+    
+    return {
+        allowed: true,
+        remaining: limit - tracker.count,
+        resetIn: Math.ceil((tracker.resetTime - now) / 1000)
+    };
+};
+
+// Clean up rate limit tracker on disconnect
+const cleanupRateLimit = (socketId) => {
+    rateLimitTrackers.delete(socketId);
+};
+
 export const connectToSocket = (server) => {
     // CORS configuration - restrict to specific origins in production
     const allowedOrigins = process.env.ALLOWED_ORIGINS 
@@ -79,6 +137,17 @@ export const connectToSocket = (server) => {
         // Join Call - Protected event (requires authentication and meeting authorization)
         socket.on("join-call", async (path) => {
             try {
+                // Check rate limit
+                const rateCheck = checkRateLimit(socket.id, 'join-call');
+                if (!rateCheck.allowed) {
+                    socket.emit("error", { 
+                        message: `Rate limit exceeded. Please wait ${rateCheck.resetIn} seconds.`,
+                        code: "RATE_LIMIT_EXCEEDED"
+                    });
+                    console.warn(`Rate limit exceeded for join-call: ${socket.id}`);
+                    return;
+                }
+
                 // Authentication is already verified by middleware
                 if (!socket.userId) {
                     socket.emit("error", { message: "Unauthorized: Authentication required" });
@@ -124,6 +193,18 @@ export const connectToSocket = (server) => {
                     return;
                 }
 
+                // Check participant limit
+                const maxParticipants = parseInt(process.env.MAX_PARTICIPANTS_PER_MEETING) || 10;
+                const currentParticipants = connections[meetingCode] ? connections[meetingCode].length : 0;
+                
+                if (currentParticipants >= maxParticipants && !isHost && !connections[meetingCode]?.includes(socket.id)) {
+                    socket.emit("error", { 
+                        message: `Meeting is full. Maximum ${maxParticipants} participants allowed.`,
+                        code: "MEETING_FULL"
+                    });
+                    return;
+                }
+
                 // Add user as participant if not already added
                 if (!isExistingParticipant) {
                     meeting.addParticipant(socket.userId, socket.username);
@@ -142,7 +223,7 @@ export const connectToSocket = (server) => {
                 }
 
                 connections[meetingCode].push(socket.id);
-                console.log(`✓ User ${socket.username} (${socket.id}) joined meeting ${meetingCode}, total: ${connections[meetingCode].length}, isHost: ${isHost}`);
+                console.log(`✓ User ${socket.username} (${socket.id}) joined meeting ${meetingCode}, total: ${connections[meetingCode].length}/${maxParticipants}, isHost: ${isHost}`);
 
                 // Notify ONLY OTHER participants about the new user (exclude the joining user)
                 for (let a = 0; a < connections[meetingCode].length; a++) {
@@ -167,7 +248,8 @@ export const connectToSocket = (server) => {
                 socket.emit("meeting-joined", {
                     meetingCode,
                     isHost,
-                    participantCount: connections[meetingCode].length
+                    participantCount: connections[meetingCode].length,
+                    maxParticipants
                 });
 
             } catch (error) {
@@ -181,6 +263,14 @@ export const connectToSocket = (server) => {
 
         // Signal for WebRTC - Protected event (requires authentication)
         socket.on("signal", (toId, message) => {
+            // Check rate limit
+            const rateCheck = checkRateLimit(socket.id, 'signal');
+            if (!rateCheck.allowed) {
+                // Don't emit error for signals as it may disrupt WebRTC, just log
+                console.warn(`Rate limit exceeded for signal: ${socket.id}`);
+                return;
+            }
+
             // Authentication is already verified by middleware
             if (!socket.userId) {
                 socket.emit("error", { message: "Unauthorized: Authentication required" });
@@ -206,6 +296,17 @@ export const connectToSocket = (server) => {
 
         // Chat Message - Protected event (requires authentication and input sanitization)
         socket.on("chat-message", (data, sender) => {
+            // Check rate limit
+            const rateCheck = checkRateLimit(socket.id, 'chat-message');
+            if (!rateCheck.allowed) {
+                socket.emit("error", { 
+                    message: `Rate limit exceeded for chat. Please wait ${rateCheck.resetIn} seconds.`,
+                    code: "RATE_LIMIT_EXCEEDED"
+                });
+                console.warn(`Rate limit exceeded for chat-message: ${socket.id}`);
+                return;
+            }
+
             // Authentication is already verified by middleware
             if (!socket.userId) {
                 socket.emit("error", { message: "Unauthorized: Authentication required" });
@@ -274,6 +375,7 @@ export const connectToSocket = (server) => {
             console.log(`User ${socket.id} was online for ${minutes} minutes`);
 
             delete timeOnline[socket.id];
+            cleanupRateLimit(socket.id); // Clean up rate limiting tracker
 
             // Remove user from all rooms and notify others
             for (const [roomKey, roomValue] of Object.entries(connections)) {
@@ -316,6 +418,91 @@ export const connectToSocket = (server) => {
                     break;
                 }
             }
+        });
+
+        // ==================== TRANSCRIPT EVENTS ====================
+        
+        // Transcript Started - Notify all participants
+        socket.on("transcript-started", (meetingCode) => {
+            if (!socket.userId) {
+                socket.emit("error", { message: "Unauthorized: Authentication required" });
+                return;
+            }
+
+            // Verify user is in the meeting
+            if (!connections[meetingCode] || !connections[meetingCode].includes(socket.id)) {
+                socket.emit("error", { message: "You are not in this meeting" });
+                return;
+            }
+
+            console.log(`✓ Transcript started in meeting ${meetingCode} by ${socket.username}`);
+            
+            // Broadcast to all participants in the meeting
+            connections[meetingCode].forEach((participantId) => {
+                io.to(participantId).emit("transcript-started", {
+                    meetingCode,
+                    startedBy: socket.username,
+                    timestamp: new Date().toISOString()
+                });
+            });
+        });
+
+        // Transcript Segment - Broadcast new transcript segment
+        socket.on("transcript-segment", (meetingCode, segment) => {
+            if (!socket.userId) {
+                socket.emit("error", { message: "Unauthorized: Authentication required" });
+                return;
+            }
+
+            // Verify user is in the meeting
+            if (!connections[meetingCode] || !connections[meetingCode].includes(socket.id)) {
+                socket.emit("error", { message: "You are not in this meeting" });
+                return;
+            }
+
+            // Validate segment data
+            if (!segment || !segment.speaker || !segment.text) {
+                socket.emit("error", { message: "Invalid transcript segment" });
+                return;
+            }
+
+            console.log(`📝 Transcript segment in ${meetingCode}: ${segment.speaker} - "${segment.text.substring(0, 50)}..."`);
+            
+            // Broadcast to all participants in the meeting
+            connections[meetingCode].forEach((participantId) => {
+                io.to(participantId).emit("transcript-segment", {
+                    meetingCode,
+                    segment: {
+                        ...segment,
+                        timestamp: segment.timestamp || new Date().toISOString()
+                    }
+                });
+            });
+        });
+
+        // Transcript Stopped - Notify all participants
+        socket.on("transcript-stopped", (meetingCode) => {
+            if (!socket.userId) {
+                socket.emit("error", { message: "Unauthorized: Authentication required" });
+                return;
+            }
+
+            // Verify user is in the meeting
+            if (!connections[meetingCode] || !connections[meetingCode].includes(socket.id)) {
+                socket.emit("error", { message: "You are not in this meeting" });
+                return;
+            }
+
+            console.log(`✓ Transcript stopped in meeting ${meetingCode} by ${socket.username}`);
+            
+            // Broadcast to all participants in the meeting
+            connections[meetingCode].forEach((participantId) => {
+                io.to(participantId).emit("transcript-stopped", {
+                    meetingCode,
+                    stoppedBy: socket.username,
+                    timestamp: new Date().toISOString()
+                });
+            });
         });
 
         // Handle errors

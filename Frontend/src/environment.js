@@ -16,4 +16,15 @@ export const API_ENDPOINTS = {
   VALIDATE_MEETING_ACCESS: `${API_BASE_URL}/meetings/validate-access`,
   GET_MEETING_INFO: `${API_BASE_URL}/meetings/info`,
   END_MEETING: `${API_BASE_URL}/meetings/end`,
+  
+  // Chatbot endpoints
+  CHATBOT_MESSAGE: `${API_BASE_URL}/chatbot/message`,
+  
+  // Transcription endpoints
+  START_TRANSCRIPTION: `${API_BASE_URL}/transcription/start`,
+  ADD_TRANSCRIPT_SEGMENT: `${API_BASE_URL}/transcription/segment`,
+  STOP_TRANSCRIPTION: `${API_BASE_URL}/transcription/stop`,
+  GET_TRANSCRIPT: (meetingCode) => `${API_BASE_URL}/transcription/${meetingCode}`,
+  SEARCH_TRANSCRIPT: `${API_BASE_URL}/transcription/search`,
+  DOWNLOAD_TRANSCRIPT: (meetingCode) => `${API_BASE_URL}/transcription/download/${meetingCode}`,
 };

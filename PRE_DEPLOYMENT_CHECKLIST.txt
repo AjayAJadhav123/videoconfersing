@@ -1,0 +1,276 @@
+================================================================================
+PRE-DEPLOYMENT CHECKLIST - APNA VIDEO CALL
+================================================================================
+
+Complete this checklist BEFORE deploying to production.
+
+================================================================================
+SECURITY CHECKLIST
+================================================================================
+
+Backend Security:
+[ ] JWT_SECRET is cryptographically strong (64+ characters)
+[ ] MongoDB Atlas is configured (not local MongoDB)
+[ ] Network Access allows production IPs only or 0.0.0.0/0
+[ ] Database user has minimal required permissions
+[ ] .env file is in .gitignore and NOT committed
+[ ] ALLOWED_ORIGINS contains only production frontend URLs
+[ ] NODE_ENV is set to 'production'
+[ ] Rate limiting is enabled and configured
+[ ] No hardcoded credentials in source code
+
+Frontend Security:
+[ ] REACT_APP_BACKEND_URL uses HTTPS (not HTTP)
+[ ] No API keys or secrets in source code
+[ ] CORS is properly configured on backend
+[ ] All sensitive data uses environment variables
+[ ] Production build tested locally (npm run build)
+
+Authentication & Authorization:
+[ ] JWT expiration is set (default: 7 days)
+[ ] Password hashing is enabled (bcrypt)
+[ ] Socket.IO uses JWT authentication
+[ ] Protected routes require authentication
+[ ] Meeting password protection works
+[ ] Private meetings enforce authorization
+
+================================================================================
+FUNCTIONALITY CHECKLIST
+================================================================================
+
+User Management:
+[ ] User registration works
+[ ] User login works
+[ ] JWT token is stored in localStorage
+[ ] Logout clears token and redirects
+[ ] Password validation enforces minimum length
+
+Meeting Management:
+[ ] Public meeting creation works
+[ ] Private meeting creation works (with password)
+[ ] Meeting code validation (alphanumeric, 4-20 chars)
+[ ] Meeting join with valid code works
+[ ] Meeting join requires password for private meetings
+[ ] Participant limit enforced (default: 10)
+[ ] Meeting history is tracked
+
+WebRTC & Video:
+[ ] Camera access permission requested
+[ ] Microphone access permission requested
+[ ] Video stream displays locally
+[ ] Audio stream works locally
+[ ] Screen sharing works
+[ ] Camera restoration after screen share works
+[ ] Media fallback works (audio-only if camera fails)
+
+Peer Connection:
+[ ] STUN servers configured (3 Google STUN servers)
+[ ] TURN server configured (optional but recommended)
+[ ] ICE connection state monitoring works
+[ ] Peer cleanup on disconnect works
+[ ] No duplicate participants
+[ ] Automatic reconnection on network interruption
+
+Chat Functionality:
+[ ] Chat messages send successfully
+[ ] Chat messages received by all participants
+[ ] XSS protection enabled (messages sanitized)
+[ ] Message length limit enforced (1000 chars)
+[ ] Rate limiting prevents spam (30 msgs/min)
+
+Socket.IO:
+[ ] Socket.IO connects successfully
+[ ] JWT authentication on handshake works
+[ ] Rate limiting prevents DoS (5 joins/min, 120 signals/min)
+[ ] Graceful disconnect and cleanup works
+[ ] Reconnection after network interruption works
+[ ] Polling transport works (no WebSocket upgrade issues)
+
+================================================================================
+PERFORMANCE CHECKLIST
+================================================================================
+
+Frontend:
+[ ] Production build size < 150 KB (gzipped)
+[ ] No console.log statements in production code
+[ ] Images optimized
+[ ] Lazy loading implemented where possible
+[ ] React components optimized
+
+Backend:
+[ ] Database queries optimized
+[ ] Indexes created on frequently queried fields
+[ ] Rate limiting configured appropriately
+[ ] Memory leaks prevented (proper cleanup)
+[ ] Graceful shutdown implemented
+
+================================================================================
+DATABASE CHECKLIST
+================================================================================
+
+MongoDB Atlas:
+[ ] Cluster created (M0 Free Tier or higher)
+[ ] Database user created with strong password
+[ ] Network Access configured (0.0.0.0/0 or specific IPs)
+[ ] Connection string obtained and tested
+[ ] Database name is 'videoconference'
+[ ] Backup strategy in place (optional for production)
+
+Data Models:
+[ ] User model validated
+[ ] Meeting model validated
+[ ] Indexes created (meetingCode, userId, etc.)
+[ ] TTL index on meetings (auto-delete after 24 hours)
+
+================================================================================
+DEPLOYMENT PLATFORM CHECKLIST
+================================================================================
+
+Backend (Render/Railway/Heroku):
+[ ] Account created
+[ ] Payment method added (if using paid tier)
+[ ] GitHub repository connected
+[ ] Environment variables configured
+[ ] Build command set: npm install
+[ ] Start command set: npm start
+[ ] Health check endpoint: /health
+[ ] Region selected (closest to users)
+
+Frontend (Vercel/Netlify):
+[ ] Account created
+[ ] GitHub repository connected
+[ ] Framework preset: Create React App
+[ ] Build command: npm run build
+[ ] Output directory: build
+[ ] Environment variables configured
+[ ] Custom domain configured (optional)
+
+================================================================================
+TESTING CHECKLIST
+================================================================================
+
+Unit Tests:
+[ ] Backend API endpoints tested
+[ ] Frontend components tested (optional)
+[ ] Database operations tested
+
+Integration Tests:
+[ ] User registration → login flow tested
+[ ] Meeting creation → join flow tested
+[ ] Video call between 2 users tested
+[ ] Chat functionality tested
+[ ] Screen sharing tested
+
+Load Tests (Optional):
+[ ] Multiple concurrent users tested
+[ ] Rate limiting tested
+[ ] Participant limit tested
+[ ] Database connection pool tested
+
+Browser Compatibility:
+[ ] Chrome/Edge tested
+[ ] Firefox tested
+[ ] Safari tested (Mac/iOS)
+[ ] Mobile browsers tested
+
+Network Tests:
+[ ] 4G network tested
+[ ] WiFi network tested
+[ ] Network interruption recovery tested
+[ ] Different NAT types tested
+
+================================================================================
+MONITORING & LOGGING CHECKLIST
+================================================================================
+
+Backend Monitoring:
+[ ] Health check endpoint returns 200 OK
+[ ] Logs are accessible
+[ ] Error tracking enabled (optional: Sentry)
+[ ] Performance monitoring (optional: New Relic)
+
+Frontend Monitoring:
+[ ] Build logs accessible
+[ ] Deployment notifications enabled
+[ ] Error tracking enabled (optional)
+
+Database Monitoring:
+[ ] Connection count monitored
+[ ] Database size monitored
+[ ] Performance alerts configured
+
+================================================================================
+POST-DEPLOYMENT CHECKLIST
+================================================================================
+
+Immediate After Deployment:
+[ ] Backend health check returns 200 OK
+[ ] Frontend loads without errors
+[ ] User can register and login
+[ ] User can create and join meeting
+[ ] Video call works between 2 devices
+[ ] No CORS errors in browser console
+[ ] No Socket.IO errors in console
+[ ] No MongoDB connection errors in logs
+
+24 Hours After Deployment:
+[ ] No critical errors in logs
+[ ] Database connections stable
+[ ] Response times acceptable
+[ ] No memory leaks detected
+[ ] User feedback collected
+
+7 Days After Deployment:
+[ ] Performance metrics reviewed
+[ ] User analytics reviewed
+[ ] Database size monitored
+[ ] Costs reviewed (if applicable)
+
+================================================================================
+ROLLBACK PLAN
+================================================================================
+
+If Deployment Fails:
+1. Check logs for errors
+2. Verify environment variables
+3. Test database connectivity
+4. Verify CORS configuration
+5. Check DNS/domain configuration
+6. Revert to previous version if needed
+
+Emergency Contacts:
+- Hosting Support: [Platform support email]
+- Database Support: MongoDB Atlas support
+- Developer: [Your contact]
+
+================================================================================
+DOCUMENTATION CHECKLIST
+================================================================================
+
+Required Documentation:
+[ ] README.md updated with deployment instructions
+[ ] Environment variables documented
+[ ] API endpoints documented
+[ ] Architecture diagram created (optional)
+[ ] User manual created (optional)
+
+================================================================================
+COMPLIANCE & LEGAL (Optional)
+================================================================================
+
+[ ] Privacy policy created
+[ ] Terms of service created
+[ ] Cookie policy created
+[ ] GDPR compliance reviewed (if EU users)
+[ ] Data retention policy defined
+
+================================================================================
+END OF CHECKLIST
+================================================================================
+
+Date Completed: _______________
+Completed By: _______________
+Production URL: _______________
+Backend URL: _______________
+
+================================================================================
