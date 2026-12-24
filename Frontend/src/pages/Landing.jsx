@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
+import Navbar from '../components/Navbar';
+import Footer from '../components/Footer';
 import '../styles/Landing.css';
 
 const Landing = () => {
@@ -16,22 +18,7 @@ const Landing = () => {
 
   return (
     <div className="landing-container">
-      <nav className="landing-navbar">
-        <div className="landing-brand">
-          <img src="/apna-logo.png" alt="Apna Video Call" className="brand-logo-img" />
-        </div>
-        <div className="landing-nav-links">
-          <button className="nav-link-btn" onClick={() => navigate('/meeting/guest')}>
-            Join as Guest
-          </button>
-          <button className="nav-link-btn" onClick={() => navigate('/auth')}>
-            Register
-          </button>
-          <button className="nav-link-btn login-btn" onClick={() => navigate('/auth')}>
-            Login
-          </button>
-        </div>
-      </nav>
+      <Navbar />
 
       <div className="landing-content">
         <div className="landing-hero">
@@ -91,6 +78,8 @@ const Landing = () => {
           </div>
         </div>
       </div>
+
+      <Footer />
     </div>
   );
 };
