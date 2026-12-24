@@ -896,6 +896,13 @@ const VideoMeet = () => {
           if (transcript.length > 0) {
             console.log('📝 Final transcript:', transcript, 'Confidence:', confidence);
             
+            // IMPORTANT: Check if transcription is still active
+            // This prevents late speech recognition results (after stop) from being sent
+            if (!isTranscribing) {
+              console.log('⚠️ Ignoring segment after transcription stopped:', transcript);
+              return;
+            }
+            
             const segment = {
               speaker: user?.username || 'You',
               speakerId: socketRef.current?.id || 'local',
@@ -906,7 +913,7 @@ const VideoMeet = () => {
 
             // Send to backend
             try {
-              await fetch(API_ENDPOINTS.ADD_TRANSCRIPT_SEGMENT, {
+              const response = await fetch(API_ENDPOINTS.ADD_TRANSCRIPT_SEGMENT, {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
@@ -917,6 +924,10 @@ const VideoMeet = () => {
                   ...segment
                 })
               });
+
+              if (!response.ok) {
+                console.error('Failed to save segment:', response.status, response.statusText);
+              }
 
               // Broadcast to other participants via Socket.IO
               socketRef.current.emit('transcript-segment', meetingId, segment);
@@ -985,9 +996,14 @@ const VideoMeet = () => {
     try {
       setIsTranscribing(false);
       
-      // Stop speech recognition
+      // Stop speech recognition - must happen BEFORE backend stop
+      // to prevent late results from being sent
       if (recognitionRef.current) {
-        recognitionRef.current.stop();
+        try {
+          recognitionRef.current.abort();  // abort() stops and prevents late results
+        } catch (err) {
+          // Ignore abort errors
+        }
         recognitionRef.current = null;
       }
 

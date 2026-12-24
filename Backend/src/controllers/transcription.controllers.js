@@ -171,9 +171,12 @@ export const addSegment = async (req, res) => {
         });
 
         if (!transcript) {
-            return res.status(404).json({
+            // Log warning for late-arriving segments (after transcription stopped)
+            console.warn(`⚠️ Segment arrived after transcription ended for ${meetingCode}: "${text}"`);
+            
+            return res.status(410).json({
                 success: false,
-                message: 'No active transcription found for this meeting'
+                message: 'Transcription has already been stopped'
             });
         }
 

@@ -435,16 +435,18 @@ export const connectToSocket = (server) => {
                 totalConnections: connections[meetingCode]?.length || 0
             });
 
-            // Verify user is in the meeting (lenient check - allow if meeting exists)
+            // SECURITY: Verify meeting exists
             if (!connections[meetingCode]) {
                 console.warn(`Meeting ${meetingCode} not found in connections`);
-                socket.emit("error", { message: "Meeting not found in active connections" });
+                socket.emit("error", { message: "Meeting not found. Please join the meeting first." });
                 return;
             }
 
-            // Warn but don't block if user not in connections (they might still be joining)
+            // SECURITY: Verify user is in the meeting - STRICT CHECK
             if (!connections[meetingCode].includes(socket.id)) {
-                console.warn(`User ${socket.id} not in connections for ${meetingCode}, broadcasting anyway`);
+                console.warn(`SECURITY: User ${socket.id} attempted to broadcast transcript-started to ${meetingCode} without being a participant`);
+                socket.emit("error", { message: "You must be in the meeting to start transcription broadcast" });
+                return;
             }
 
             console.log(`✓ Transcript started in meeting ${meetingCode} by ${socket.username}`);
@@ -466,12 +468,17 @@ export const connectToSocket = (server) => {
                 return;
             }
 
-            console.log(`Transcript-segment event from ${socket.id} for meeting ${meetingCode}`);
-
-            // Verify meeting exists (lenient check)
+            // SECURITY: Verify meeting exists
             if (!connections[meetingCode]) {
-                console.warn(`Meeting ${meetingCode} not found for transcript segment`);
-                // Don't emit error - segments can still be saved to database
+                console.warn(`Meeting ${meetingCode} not found for transcript segment from ${socket.id}`);
+                socket.emit("error", { message: "Meeting not found. Please join the meeting first." });
+                return;
+            }
+
+            // SECURITY: Verify user is in the meeting - STRICT CHECK
+            if (!connections[meetingCode].includes(socket.id)) {
+                console.warn(`SECURITY: User ${socket.id} attempted to broadcast transcript segment to ${meetingCode} without being a participant`);
+                socket.emit("error", { message: "You must be in the meeting to broadcast transcript segments" });
                 return;
             }
 
@@ -502,11 +509,17 @@ export const connectToSocket = (server) => {
                 return;
             }
 
-            console.log(`Transcript-stopped event from ${socket.id} for meeting ${meetingCode}`);
-
-            // Verify meeting exists (lenient check)
+            // SECURITY: Verify meeting exists
             if (!connections[meetingCode]) {
-                console.warn(`Meeting ${meetingCode} not found for transcript stop`);
+                console.warn(`Meeting ${meetingCode} not found for transcript stop from ${socket.id}`);
+                socket.emit("error", { message: "Meeting not found. Please join the meeting first." });
+                return;
+            }
+
+            // SECURITY: Verify user is in the meeting - STRICT CHECK
+            if (!connections[meetingCode].includes(socket.id)) {
+                console.warn(`SECURITY: User ${socket.id} attempted to broadcast transcript-stopped to ${meetingCode} without being a participant`);
+                socket.emit("error", { message: "You must be in the meeting to stop transcription broadcast" });
                 return;
             }
 
