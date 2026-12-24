@@ -29,6 +29,19 @@ export const startTranscription = async (req, res) => {
             });
         }
 
+        // SECURITY: Verify user is host or participant
+        const isHost = meeting.hostId.toString() === userId.toString();
+        const isParticipant = meeting.participants.some(
+            p => p.userId && p.userId.toString() === userId.toString()
+        );
+
+        if (!isHost && !isParticipant) {
+            return res.status(403).json({
+                success: false,
+                message: 'Unauthorized: You must be a participant to start transcription'
+            });
+        }
+
         // Check if transcription already exists for this meeting
         let transcript = await Transcript.findOne({
             meetingCode,
@@ -89,6 +102,7 @@ export const startTranscription = async (req, res) => {
 export const addSegment = async (req, res) => {
     try {
         const { meetingCode, speaker, speakerId, text, confidence } = req.body;
+        const userId = req.userId; // From JWT middleware
 
         // Validate required fields
         if (!meetingCode || !speaker || !speakerId || !text) {
@@ -103,6 +117,29 @@ export const addSegment = async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: 'Text segment too long. Maximum 1000 characters.'
+            });
+        }
+
+        // Find the meeting and verify participant
+        const meeting = await Meeting.findOne({ meetingCode });
+        
+        if (!meeting) {
+            return res.status(404).json({
+                success: false,
+                message: 'Meeting not found'
+            });
+        }
+
+        // SECURITY: Verify user is host or participant
+        const isHost = meeting.hostId.toString() === userId.toString();
+        const isParticipant = meeting.participants.some(
+            p => p.userId && p.userId.toString() === userId.toString()
+        );
+
+        if (!isHost && !isParticipant) {
+            return res.status(403).json({
+                success: false,
+                message: 'Unauthorized: You must be a participant to add segments'
             });
         }
 
@@ -144,11 +181,35 @@ export const addSegment = async (req, res) => {
 export const stopTranscription = async (req, res) => {
     try {
         const { meetingCode } = req.body;
+        const userId = req.userId; // From JWT middleware
 
         if (!meetingCode) {
             return res.status(400).json({
                 success: false,
                 message: 'Meeting code is required'
+            });
+        }
+
+        // Find the meeting and verify participant
+        const meeting = await Meeting.findOne({ meetingCode });
+        
+        if (!meeting) {
+            return res.status(404).json({
+                success: false,
+                message: 'Meeting not found'
+            });
+        }
+
+        // SECURITY: Verify user is host or participant
+        const isHost = meeting.hostId.toString() === userId.toString();
+        const isParticipant = meeting.participants.some(
+            p => p.userId && p.userId.toString() === userId.toString()
+        );
+
+        if (!isHost && !isParticipant) {
+            return res.status(403).json({
+                success: false,
+                message: 'Unauthorized: You must be a participant to stop transcription'
             });
         }
 
@@ -195,6 +256,30 @@ export const stopTranscription = async (req, res) => {
 export const getTranscript = async (req, res) => {
     try {
         const { meetingCode } = req.params;
+        const userId = req.userId; // From JWT middleware
+
+        // Find the meeting and verify participant
+        const meeting = await Meeting.findOne({ meetingCode });
+        
+        if (!meeting) {
+            return res.status(404).json({
+                success: false,
+                message: 'Meeting not found'
+            });
+        }
+
+        // SECURITY: Verify user is host or participant
+        const isHost = meeting.hostId.toString() === userId.toString();
+        const isParticipant = meeting.participants.some(
+            p => p.userId && p.userId.toString() === userId.toString()
+        );
+
+        if (!isHost && !isParticipant) {
+            return res.status(403).json({
+                success: false,
+                message: 'Unauthorized: You must be a participant to view transcript'
+            });
+        }
 
         const transcript = await Transcript.findOne({
             meetingCode
@@ -281,6 +366,30 @@ export const searchTranscript = async (req, res) => {
 export const downloadTranscript = async (req, res) => {
     try {
         const { meetingCode } = req.params;
+        const userId = req.userId; // From JWT middleware
+
+        // Find the meeting and verify participant
+        const meeting = await Meeting.findOne({ meetingCode });
+        
+        if (!meeting) {
+            return res.status(404).json({
+                success: false,
+                message: 'Meeting not found'
+            });
+        }
+
+        // SECURITY: Verify user is host or participant
+        const isHost = meeting.hostId.toString() === userId.toString();
+        const isParticipant = meeting.participants.some(
+            p => p.userId && p.userId.toString() === userId.toString()
+        );
+
+        if (!isHost && !isParticipant) {
+            return res.status(403).json({
+                success: false,
+                message: 'Unauthorized: You must be a participant to download transcript'
+            });
+        }
 
         const transcript = await Transcript.findOne({
             meetingCode

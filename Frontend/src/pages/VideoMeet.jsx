@@ -3,8 +3,9 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import Peer from 'simple-peer';
 import { useAuth } from '../contexts/AuthContext';
-import { SOCKET_URL } from '../environment';
+import { SOCKET_URL, API_ENDPOINTS } from '../environment';
 import ErrorMessage from '../components/ErrorMessage';
+import TranscriptPanel from '../components/TranscriptPanel';
 import styles from '../styles/videoComponent.module.css';
 
 // STUN and TURN servers for NAT traversal
@@ -56,6 +57,15 @@ const VideoMeet = () => {
   const [screenShare, setScreenShare] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState('connecting'); // connecting, connected, failed
   const [error, setError] = useState('');
+  
+  // Transcription state
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [transcriptSegments, setTranscriptSegments] = useState([]);
+  const [showTranscriptPanel, setShowTranscriptPanel] = useState(false);
+  const [transcriptError, setTranscriptError] = useState('');
+  const recognitionRef = useRef(null);
+  const interimTranscriptRef = useRef('');
+  const lastTranscriptTimeRef = useRef(Date.now());
 
   const socketRef = useRef();
   const userVideoRef = useRef();
@@ -338,6 +348,27 @@ const VideoMeet = () => {
           setError(errorMsg.message || 'An error occurred');
         };
 
+        // ==================== TRANSCRIPT EVENT HANDLERS ====================
+        
+        const handleTranscriptStarted = (data) => {
+          console.log('✓ Transcript started:', data);
+          setIsTranscribing(true);
+          setShowTranscriptPanel(true);
+          setTranscriptError('');
+        };
+
+        const handleTranscriptSegment = (data) => {
+          console.log('📝 New transcript segment:', data.segment);
+          if (data.segment) {
+            setTranscriptSegments(prev => [...prev, data.segment]);
+          }
+        };
+
+        const handleTranscriptStopped = (data) => {
+          console.log('✓ Transcript stopped:', data);
+          setIsTranscribing(false);
+        };
+
         // Register all event listeners
         socketRef.current.on('user-joined', handleUserJoined);
         socketRef.current.on('signal', handleSignal);
@@ -345,6 +376,9 @@ const VideoMeet = () => {
         socketRef.current.on('chat-message', handleChatMessage);
         socketRef.current.on('existing-messages', handleExistingMessages);
         socketRef.current.on('error', handleSocketError);
+        socketRef.current.on('transcript-started', handleTranscriptStarted);
+        socketRef.current.on('transcript-segment', handleTranscriptSegment);
+        socketRef.current.on('transcript-stopped', handleTranscriptStopped);
       })
       .catch((error) => {
         console.error('Error accessing media devices:', error);
@@ -365,6 +399,15 @@ const VideoMeet = () => {
     return () => {
       // Cleanup
       console.log('Cleaning up meeting...');
+      
+      // Stop transcription if active
+      if (isTranscribing && recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch (err) {
+          console.error('Error stopping recognition:', err);
+        }
+      }
       
       if (userStreamRef.current) {
         userStreamRef.current.getTracks().forEach((track) => {
@@ -390,6 +433,9 @@ const VideoMeet = () => {
         socketRef.current.off('chat-message');
         socketRef.current.off('existing-messages');
         socketRef.current.off('error');
+        socketRef.current.off('transcript-started');
+        socketRef.current.off('transcript-segment');
+        socketRef.current.off('transcript-stopped');
         
         socketRef.current.disconnect();
       }
@@ -400,6 +446,7 @@ const VideoMeet = () => {
       
       peersRef.current = [];
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meetingId, token, navigate]);
 
   const createPeer = (userToSignal, callerID, stream) => {
@@ -645,7 +692,7 @@ const VideoMeet = () => {
         });
       }
       
-      // Set appropriate error message
+      // Set appropriate error message 
       if (error.name === 'NotAllowedError') {
         setError('Screen sharing permission denied');
       } else if (error.name === 'NotFoundError') {
@@ -754,6 +801,14 @@ const VideoMeet = () => {
   const leaveMeeting = () => {
     console.log('Leaving meeting...');
     
+    if (isTranscribing && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch (err) {
+        console.error('Error stopping recognition:', err);
+      }
+    }
+    
     if (userStreamRef.current) {
       userStreamRef.current.getTracks().forEach((track) => track.stop());
     }
@@ -779,6 +834,224 @@ const VideoMeet = () => {
         setError('Failed to copy link');
       });
   };
+
+  // ==================== TRANSCRIPT CONTROL FUNCTIONS ====================
+  
+  const startTranscription = async () => {
+    try {
+      setTranscriptError('');
+      
+      // Check browser support
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        setTranscriptError('Speech recognition not supported in this browser. Please use Chrome, Edge, or Safari.');
+        return;
+      }
+
+      // Start transcription on backend
+      const response = await fetch(API_ENDPOINTS.START_TRANSCRIPTION, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          meetingCode: meetingId,
+          language: 'en-US'
+        })
+      });
+
+      const data = await response.json();
+      
+      if (!response.ok) {
+        throw new Error(data.message || 'Failed to start transcription');
+      }
+
+      console.log('✓ Backend transcription started:', data);
+
+      // Initialize speech recognition
+      const recognition = new SpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = 'en-US';
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        console.log('✓ Speech recognition started');
+        setIsTranscribing(true);
+        setShowTranscriptPanel(true);
+        
+        // Notify other participants
+        socketRef.current.emit('transcript-started', meetingId);
+      };
+
+      recognition.onresult = async (event) => {
+        const results = event.results;
+        const lastResult = results[results.length - 1];
+        
+        if (lastResult.isFinal) {
+          const transcript = lastResult[0].transcript.trim();
+          const confidence = lastResult[0].confidence;
+          
+          if (transcript.length > 0) {
+            console.log('📝 Final transcript:', transcript, 'Confidence:', confidence);
+            
+            const segment = {
+              speaker: user?.username || 'You',
+              speakerId: socketRef.current?.id || 'local',
+              text: transcript,
+              timestamp: new Date().toISOString(),
+              confidence: confidence
+            };
+
+            // Send to backend
+            try {
+              await fetch(API_ENDPOINTS.ADD_TRANSCRIPT_SEGMENT, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                  meetingCode: meetingId,
+                  ...segment
+                })
+              });
+
+              // Broadcast to other participants via Socket.IO
+              socketRef.current.emit('transcript-segment', meetingId, segment);
+              
+              // Add to local state
+              setTranscriptSegments(prev => [...prev, segment]);
+            } catch (err) {
+              console.error('Error saving transcript segment:', err);
+            }
+            
+            interimTranscriptRef.current = '';
+            lastTranscriptTimeRef.current = Date.now();
+          }
+        } else {
+          // Interim results (not saved, just for UI feedback if needed)
+          const transcript = lastResult[0].transcript;
+          interimTranscriptRef.current = transcript;
+        }
+      };
+
+      recognition.onerror = (event) => {
+        console.error('Speech recognition error:', event.error);
+        
+        if (event.error === 'no-speech') {
+          // Ignore no-speech errors (expected when user is not speaking)
+          return;
+        }
+        
+        if (event.error === 'not-allowed') {
+          setTranscriptError('Microphone access denied. Please grant permission and try again.');
+          setIsTranscribing(false);
+          return;
+        }
+        
+        if (event.error === 'network') {
+          setTranscriptError('Network error. Transcription stopped.');
+        } else {
+          setTranscriptError(`Speech recognition error: ${event.error}`);
+        }
+      };
+
+      recognition.onend = () => {
+        console.log('Speech recognition ended');
+        
+        // Restart if still transcribing (unless user stopped it)
+        if (isTranscribing && recognitionRef.current) {
+          try {
+            recognition.start();
+          } catch (err) {
+            console.error('Error restarting recognition:', err);
+          }
+        }
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+
+    } catch (error) {
+      console.error('Error starting transcription:', error);
+      setTranscriptError(error.message || 'Failed to start transcription');
+      setIsTranscribing(false);
+    }
+  };
+
+  const stopTranscription = async () => {
+    try {
+      setIsTranscribing(false);
+      
+      // Stop speech recognition
+      if (recognitionRef.current) {
+        recognitionRef.current.stop();
+        recognitionRef.current = null;
+      }
+
+      // Stop transcription on backend
+      const response = await fetch(API_ENDPOINTS.STOP_TRANSCRIPTION, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          meetingCode: meetingId
+        })
+      });
+
+      const data = await response.json();
+      
+      if (response.ok) {
+        console.log('✓ Transcription stopped:', data);
+        
+        // Notify other participants
+        socketRef.current.emit('transcript-stopped', meetingId);
+      }
+
+    } catch (error) {
+      console.error('Error stopping transcription:', error);
+      setTranscriptError('Failed to stop transcription');
+    }
+  };
+
+  const toggleTranscriptPanel = () => {
+    setShowTranscriptPanel(prev => !prev);
+  };
+
+  const handleDownloadTranscript = async () => {
+    try {
+      const response = await fetch(API_ENDPOINTS.DOWNLOAD_TRANSCRIPT(meetingId), {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to download transcript');
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `transcript-${meetingId}.txt`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      
+      console.log('✓ Transcript downloaded');
+    } catch (error) {
+      console.error('Error downloading transcript:', error);
+      setTranscriptError('Failed to download transcript');
+    }
+  };
+
 
   if (connectionStatus === 'connecting') {
     return (
@@ -965,7 +1238,46 @@ const VideoMeet = () => {
             <span className={styles.chatBadge}>{messages.length}</span>
           )}
         </button>
+        
+        <button
+          className={`${styles.controlBtn} ${isTranscribing ? styles.active : ''} ${showTranscriptPanel ? styles.on : ''}`}
+          onClick={isTranscribing ? stopTranscription : startTranscription}
+          title={isTranscribing ? 'Stop transcription' : 'Start transcription'}
+          aria-label={isTranscribing ? 'Stop Transcription' : 'Start Transcription'}
+        >
+          <span className={styles.controlIcon}>{isTranscribing ? '⏸️' : '📝'}</span>
+          <span className={styles.controlLabel}>{isTranscribing ? 'Stop Transcript' : 'Transcript'}</span>
+        </button>
+        
+        {transcriptSegments.length > 0 && (
+          <button
+            className={`${styles.controlBtn} ${showTranscriptPanel ? styles.active : ''}`}
+            onClick={toggleTranscriptPanel}
+            title="View transcript"
+            aria-label="View Transcript"
+          >
+            <span className={styles.controlIcon}>📄</span>
+            <span className={styles.controlLabel}>View Transcript</span>
+            <span className={styles.chatBadge}>{transcriptSegments.length}</span>
+          </button>
+        )}
       </div>
+
+      {/* Transcript Panel */}
+      <TranscriptPanel
+        segments={transcriptSegments}
+        isOpen={showTranscriptPanel}
+        onToggle={toggleTranscriptPanel}
+        meetingCode={meetingId}
+        onDownload={handleDownloadTranscript}
+        isTranscribing={isTranscribing}
+      />
+
+      {transcriptError && (
+        <div className={styles.transcriptError}>
+          <ErrorMessage message={transcriptError} type="error" onClose={() => setTranscriptError('')} />
+        </div>
+      )}
     </div>
   );
 };
