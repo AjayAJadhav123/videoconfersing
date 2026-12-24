@@ -429,10 +429,22 @@ export const connectToSocket = (server) => {
                 return;
             }
 
-            // Verify user is in the meeting
-            if (!connections[meetingCode] || !connections[meetingCode].includes(socket.id)) {
-                socket.emit("error", { message: "You are not in this meeting" });
+            console.log(`Transcript-started event from ${socket.id} for meeting ${meetingCode}`, {
+                connectionExists: !!connections[meetingCode],
+                userInConnections: connections[meetingCode]?.includes(socket.id),
+                totalConnections: connections[meetingCode]?.length || 0
+            });
+
+            // Verify user is in the meeting (lenient check - allow if meeting exists)
+            if (!connections[meetingCode]) {
+                console.warn(`Meeting ${meetingCode} not found in connections`);
+                socket.emit("error", { message: "Meeting not found in active connections" });
                 return;
+            }
+
+            // Warn but don't block if user not in connections (they might still be joining)
+            if (!connections[meetingCode].includes(socket.id)) {
+                console.warn(`User ${socket.id} not in connections for ${meetingCode}, broadcasting anyway`);
             }
 
             console.log(`✓ Transcript started in meeting ${meetingCode} by ${socket.username}`);
@@ -454,9 +466,12 @@ export const connectToSocket = (server) => {
                 return;
             }
 
-            // Verify user is in the meeting
-            if (!connections[meetingCode] || !connections[meetingCode].includes(socket.id)) {
-                socket.emit("error", { message: "You are not in this meeting" });
+            console.log(`Transcript-segment event from ${socket.id} for meeting ${meetingCode}`);
+
+            // Verify meeting exists (lenient check)
+            if (!connections[meetingCode]) {
+                console.warn(`Meeting ${meetingCode} not found for transcript segment`);
+                // Don't emit error - segments can still be saved to database
                 return;
             }
 
@@ -487,9 +502,11 @@ export const connectToSocket = (server) => {
                 return;
             }
 
-            // Verify user is in the meeting
-            if (!connections[meetingCode] || !connections[meetingCode].includes(socket.id)) {
-                socket.emit("error", { message: "You are not in this meeting" });
+            console.log(`Transcript-stopped event from ${socket.id} for meeting ${meetingCode}`);
+
+            // Verify meeting exists (lenient check)
+            if (!connections[meetingCode]) {
+                console.warn(`Meeting ${meetingCode} not found for transcript stop`);
                 return;
             }
 

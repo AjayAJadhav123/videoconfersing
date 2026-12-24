@@ -8,14 +8,25 @@ import { Meeting } from "../models/meeting.model.js";
 export const startTranscription = async (req, res) => {
     try {
         const { meetingCode, language = 'en-US' } = req.body;
-        const userId = req.userId; // From JWT middleware
-        const username = req.username;
+        const userId = req.user?.userId || req.user?._id; // From JWT middleware (decoded token)
+        const username = req.user?.username;
+
+        console.log('Start transcription request:', { meetingCode, userId, username, user: req.user });
 
         // Validate meeting code
         if (!meetingCode) {
             return res.status(400).json({
                 success: false,
                 message: 'Meeting code is required'
+            });
+        }
+
+        // Validate userId from JWT
+        if (!userId) {
+            console.error('No userId from JWT middleware');
+            return res.status(401).json({
+                success: false,
+                message: 'Authentication failed: No user ID'
             });
         }
 
@@ -29,11 +40,19 @@ export const startTranscription = async (req, res) => {
             });
         }
 
+        console.log('Meeting found:', { 
+            meetingCode, 
+            hostId: meeting.hostId, 
+            participantCount: meeting.participants.length 
+        });
+
         // SECURITY: Verify user is host or participant
-        const isHost = meeting.hostId.toString() === userId.toString();
+        const isHost = meeting.hostId && meeting.hostId.toString() === userId.toString();
         const isParticipant = meeting.participants.some(
             p => p.userId && p.userId.toString() === userId.toString()
         );
+
+        console.log('Authorization check:', { isHost, isParticipant, userId });
 
         if (!isHost && !isParticipant) {
             return res.status(403).json({
@@ -75,6 +94,8 @@ export const startTranscription = async (req, res) => {
 
         await transcript.save();
 
+        console.log('✓ Transcription created:', transcript._id);
+
         return res.status(201).json({
             success: true,
             message: 'Transcription started successfully',
@@ -102,7 +123,7 @@ export const startTranscription = async (req, res) => {
 export const addSegment = async (req, res) => {
     try {
         const { meetingCode, speaker, speakerId, text, confidence } = req.body;
-        const userId = req.userId; // From JWT middleware
+        const userId = req.user?.userId || req.user?._id; // From JWT middleware (decoded token)
 
         // Validate required fields
         if (!meetingCode || !speaker || !speakerId || !text) {
@@ -181,7 +202,7 @@ export const addSegment = async (req, res) => {
 export const stopTranscription = async (req, res) => {
     try {
         const { meetingCode } = req.body;
-        const userId = req.userId; // From JWT middleware
+        const userId = req.user?.userId || req.user?._id; // From JWT middleware (decoded token)
 
         if (!meetingCode) {
             return res.status(400).json({
@@ -256,7 +277,7 @@ export const stopTranscription = async (req, res) => {
 export const getTranscript = async (req, res) => {
     try {
         const { meetingCode } = req.params;
-        const userId = req.userId; // From JWT middleware
+        const userId = req.user?.userId || req.user?._id; // From JWT middleware (decoded token)
 
         // Find the meeting and verify participant
         const meeting = await Meeting.findOne({ meetingCode });
@@ -366,7 +387,7 @@ export const searchTranscript = async (req, res) => {
 export const downloadTranscript = async (req, res) => {
     try {
         const { meetingCode } = req.params;
-        const userId = req.userId; // From JWT middleware
+        const userId = req.user?.userId || req.user?._id; // From JWT middleware (decoded token)
 
         // Find the meeting and verify participant
         const meeting = await Meeting.findOne({ meetingCode });
