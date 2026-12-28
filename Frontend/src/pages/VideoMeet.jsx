@@ -25,8 +25,8 @@ const DEFAULT_ICE_SERVERS = {
 const VideoMeet = () => {
   const { meetingId } = useParams();
   const navigate = useNavigate();
-  const { t } = useTranslation(['meeting', 'chat', 'transcription', 'errors', 'common']);
-  const { user, token } = useAuth();
+  const { t } = useTranslation(['meeting', 'chat', 'transcription', 'errors', 'common', 'home']);
+  const { user, token, validateMeetingAccess } = useAuth();
 
   const [peers, setPeers] = useState([]);
   const [userVideoAudio, setUserVideoAudio] = useState({
@@ -62,8 +62,14 @@ const VideoMeet = () => {
   const isStartingScreenShareRef = useRef(false); // Prevent duplicate getDisplayMedia calls
   const mediaErrorRef = useRef(false); // Preserve terminal getUserMedia errors against late socket connect
   const iceServersRef = useRef(DEFAULT_ICE_SERVERS);
+  const accessGrantRef = useRef(null);
   const [isScreenShareLoading, setIsScreenShareLoading] = useState(false);
   const [screenShareWarning, setScreenShareWarning] = useState('');
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const [meetingPassword, setMeetingPassword] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [isVerifyingPassword, setIsVerifyingPassword] = useState(false);
+  const [authRevision, setAuthRevision] = useState(0);
 
   // Always keep local preview attached to camera stream so sharing never mirrors inside local tile
   useEffect(() => {
@@ -83,7 +89,9 @@ const VideoMeet = () => {
       return;
     }
 
-    // Reset join and media error flags for new meeting
+    const normalizedMeetingId = meetingId.trim().toUpperCase();
+
+    // Reset join and media error flags for new meeting attempt
     hasJoinedRef.current = false;
     mediaErrorRef.current = false;
 
@@ -95,120 +103,21 @@ const VideoMeet = () => {
       return;
     }
 
-    // Fetch dynamic STUN/TURN configuration from authenticated backend without bundling credentials
-    const iceAbortController = new AbortController();
-    const iceTimeout = setTimeout(() => iceAbortController.abort(), 3000);
-    const iceConfigPromise = fetch(API_ENDPOINTS.GET_ICE_SERVERS, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: iceAbortController.signal,
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.success && Array.isArray(data.iceServers) && data.iceServers.length > 0) {
-          iceServersRef.current = {
-            iceServers: data.iceServers,
-            iceCandidatePoolSize: data.iceCandidatePoolSize || 10,
-          };
-          console.log(data.turnConfigured ? '✓ STUN + TURN servers loaded' : 'Using STUN only (no TURN configured)');
-        }
-      })
-      .catch(() => {
-        console.log('Using STUN baseline configuration');
-      })
-      .finally(() => clearTimeout(iceTimeout));
+    try {
+      accessGrantRef.current = sessionStorage.getItem(`apna_meeting_grant_${normalizedMeetingId}`) || null;
+    } catch {
+      accessGrantRef.current = null;
+    }
 
-    // Initialize socket connection with JWT authentication
-    console.log('🔐 Initializing Socket.IO connection...');
-    console.log('  Backend URL:', SOCKET_URL);
-    
-    socketRef.current = io(SOCKET_URL, {
-      transports: ['polling', 'websocket'], // Start with polling, upgrade to WebSocket
-      reconnection: true,
-      reconnectionDelay: 1000,
-      reconnectionAttempts: 5,
-      timeout: 10000,
-      withCredentials: true,
-      forceNew: true,
-      upgrade: true,
-      auth: {
-        token: token // Send JWT token for authentication
-      }
-    });
+    const buildJoinPayload = () => (
+      accessGrantRef.current
+        ? { meetingCode: normalizedMeetingId, accessGrant: accessGrantRef.current }
+        : normalizedMeetingId
+    );
 
-    const handleConnect = () => {
-      console.log('✓ Socket connected:', socketRef.current.id);
-      console.log('Transport:', socketRef.current.io.engine.transport.name);
-      if (mediaErrorRef.current) {
-        console.warn('Skipping connected UI transition due to local media error');
-        return;
-      }
-      setConnectionStatus('connected');
-      setError('');
-      if (hasJoinedRef.current) {
-        console.log('🔄 Reconnected - cleaning stale peers and rejoining meeting:', meetingId);
-        peersRef.current.forEach((peerObj) => {
-          try {
-            peerObj.peer.destroy();
-          } catch (e) {}
-        });
-        peersRef.current = [];
-        setPeers([]);
-        socketRef.current.emit('join-call', meetingId);
-      }
-    };
+    const requestAbortController = new AbortController();
+    let iceTimeout = null;
 
-    const handleConnectError = (err) => {
-      console.error('❌ Socket connection error:', err);
-      console.error('  Error message:', err.message);
-      console.error('  Error data:', err.data);
-      
-      // Check if error is authentication-related
-      if (err.message && (err.message.includes('Authentication') || err.message.includes('token'))) {
-        setConnectionStatus('failed');
-        setError('meeting:errors.authFailedServer');
-        console.error('💡 DEBUG: This likely means the JWT token is invalid or expired.');
-        console.error('💡 DEBUG: Try logging out and logging back in.');
-        setTimeout(() => navigate('/authentication'), 3000);
-      } else {
-        // Transient transport error while reconnecting - do not unmount meeting UI
-        console.warn('⚠️ Transient connection error, Socket.IO will retry:', err.message);
-      }
-    };
-
-    const handleDisconnect = (reason) => {
-      console.log('Socket disconnected:', reason);
-      if (reason === 'io server disconnect') {
-        // Server disconnected, try to reconnect
-        socketRef.current.connect();
-      }
-    };
-
-    const handleReconnect = (attemptNumber) => {
-      console.log('Socket reconnected after', attemptNumber, 'attempts');
-      if (!mediaErrorRef.current) {
-        setConnectionStatus('connected');
-        setError('');
-      }
-      // Rejoin the call after reconnection
-      if (userStreamRef.current && !hasJoinedRef.current) {
-        hasJoinedRef.current = true;
-        socketRef.current.emit('join-call', meetingId);
-      }
-    };
-
-    const handleReconnectFailed = () => {
-      console.error('Socket reconnection failed');
-      setConnectionStatus('failed');
-      setError('meeting:errors.reconnectFailed');
-    };
-
-    socketRef.current.on('connect', handleConnect);
-    socketRef.current.on('connect_error', handleConnectError);
-    socketRef.current.on('disconnect', handleDisconnect);
-    socketRef.current.on('reconnect', handleReconnect);
-    socketRef.current.on('reconnect_failed', handleReconnectFailed);
-
-    // Get user media with better error handling
     const getUserMediaWithFallback = async () => {
       const constraints = { 
         video: { 
@@ -223,12 +132,9 @@ const VideoMeet = () => {
       };
 
       try {
-        // Try with ideal constraints first
         return await navigator.mediaDevices.getUserMedia(constraints);
       } catch (error) {
         console.warn('Failed with ideal constraints, trying fallback:', error.message);
-        
-        // Fallback: Try with lower video quality
         try {
           return await navigator.mediaDevices.getUserMedia({
             video: { 
@@ -243,19 +149,155 @@ const VideoMeet = () => {
           });
         } catch (fallbackError) {
           console.warn('Failed with fallback, trying audio only:', fallbackError.message);
-          
-          // Last resort: Audio only
-          try {
-            return await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-          } catch (audioError) {
-            throw audioError; // Let outer catch handle it
-          }
+          return await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         }
       }
     };
 
-    getUserMediaWithFallback()
-      .then(async (stream) => {
+    const initializeMeeting = async () => {
+      // Pre-flight check: verify existence & whether guest needs private meeting password BEFORE camera/Socket setup
+      try {
+        const infoRes = await fetch(`${API_ENDPOINTS.GET_MEETING_INFO}/${encodeURIComponent(normalizedMeetingId)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: requestAbortController.signal,
+        });
+
+        if (!isEffectActive) return;
+
+        if (infoRes.status === 404) {
+          setError('errors:meetingNotFound');
+          setConnectionStatus('failed');
+          return;
+        }
+        if (infoRes.status === 401) {
+          setError('errors:sessionExpired');
+          setConnectionStatus('failed');
+          return;
+        }
+        if (infoRes.ok) {
+          const infoData = await infoRes.json();
+          const infoMeeting = infoData?.meeting;
+          if (infoMeeting?.isPrivate && !infoMeeting?.isHost && !accessGrantRef.current) {
+            setNeedsPassword(true);
+            setConnectionStatus('password_required');
+            return;
+          }
+        }
+      } catch (infoErr) {
+        if (!isEffectActive || infoErr?.name === 'AbortError') return;
+        console.warn('Pre-flight meeting info check skipped:', infoErr.message);
+      }
+
+      if (!isEffectActive) return;
+
+      // Fetch dynamic STUN/TURN configuration from authenticated backend without bundling credentials
+      iceTimeout = setTimeout(() => requestAbortController.abort(), 3000);
+      const iceConfigPromise = fetch(API_ENDPOINTS.GET_ICE_SERVERS, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: requestAbortController.signal,
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.success && Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+            iceServersRef.current = {
+              iceServers: data.iceServers,
+              iceCandidatePoolSize: data.iceCandidatePoolSize || 10,
+            };
+            console.log(data.turnConfigured ? '✓ STUN + TURN servers loaded' : 'Using STUN only (no TURN configured)');
+          }
+        })
+        .catch(() => {
+          console.log('Using STUN baseline configuration');
+        })
+        .finally(() => {
+          if (iceTimeout) clearTimeout(iceTimeout);
+        });
+
+      // Initialize socket connection with JWT authentication
+      console.log('🔐 Initializing Socket.IO connection...');
+      console.log('  Backend URL:', SOCKET_URL);
+      
+      socketRef.current = io(SOCKET_URL, {
+        transports: ['polling', 'websocket'],
+        reconnection: true,
+        reconnectionDelay: 1000,
+        reconnectionAttempts: 5,
+        timeout: 10000,
+        withCredentials: true,
+        forceNew: true,
+        upgrade: true,
+        auth: {
+          token: token
+        }
+      });
+
+      const handleConnect = () => {
+        console.log('✓ Socket connected:', socketRef.current.id);
+        console.log('Transport:', socketRef.current.io.engine.transport.name);
+        if (mediaErrorRef.current) {
+          console.warn('Skipping connected UI transition due to local media error');
+          return;
+        }
+        setConnectionStatus('connected');
+        setError('');
+        if (hasJoinedRef.current) {
+          console.log('🔄 Reconnected - cleaning stale peers and rejoining meeting:', normalizedMeetingId);
+          peersRef.current.forEach((peerObj) => {
+            try {
+              peerObj.peer.destroy();
+            } catch (e) {}
+          });
+          peersRef.current = [];
+          setPeers([]);
+          socketRef.current.emit('join-call', buildJoinPayload());
+        }
+      };
+
+      const handleConnectError = (err) => {
+        console.error('❌ Socket connection error:', err);
+        
+        if (err.message && (err.message.includes('Authentication') || err.message.includes('token'))) {
+          setConnectionStatus('failed');
+          setError('meeting:errors.authFailedServer');
+          setTimeout(() => navigate('/authentication'), 3000);
+        } else {
+          console.warn('⚠️ Transient connection error, Socket.IO will retry:', err.message);
+        }
+      };
+
+      const handleDisconnect = (reason) => {
+        console.log('Socket disconnected:', reason);
+        if (reason === 'io server disconnect') {
+          socketRef.current.connect();
+        }
+      };
+
+      const handleReconnect = (attemptNumber) => {
+        console.log('Socket reconnected after', attemptNumber, 'attempts');
+        if (!mediaErrorRef.current) {
+          setConnectionStatus('connected');
+          setError('');
+        }
+        if (userStreamRef.current && !hasJoinedRef.current) {
+          hasJoinedRef.current = true;
+          socketRef.current.emit('join-call', buildJoinPayload());
+        }
+      };
+
+      const handleReconnectFailed = () => {
+        console.error('Socket reconnection failed');
+        setConnectionStatus('failed');
+        setError('meeting:errors.reconnectFailed');
+      };
+
+      socketRef.current.on('connect', handleConnect);
+      socketRef.current.on('connect_error', handleConnectError);
+      socketRef.current.on('disconnect', handleDisconnect);
+      socketRef.current.on('reconnect', handleReconnect);
+      socketRef.current.on('reconnect_failed', handleReconnectFailed);
+
+      try {
+        const stream = await getUserMediaWithFallback();
         await iceConfigPromise;
         if (!isEffectActive || !socketRef.current) {
           stream.getTracks().forEach((track) => {
@@ -280,17 +322,17 @@ const VideoMeet = () => {
 
         // Wait for socket to be connected before joining
         const joinCall = () => {
+          if (!isEffectActive || !socketRef.current) return;
           if (hasJoinedRef.current) {
             console.log('Already joined, skipping duplicate join');
             return;
           }
 
           if (socketRef.current && socketRef.current.connected) {
-            console.log('Joining meeting:', meetingId);
+            console.log('Joining meeting:', normalizedMeetingId);
             hasJoinedRef.current = true;
-            socketRef.current.emit('join-call', meetingId);
+            socketRef.current.emit('join-call', buildJoinPayload());
           } else {
-            // Wait a bit and try again
             setTimeout(joinCall, 500);
           }
         };
@@ -301,13 +343,11 @@ const VideoMeet = () => {
         const handleUserJoined = (socketId, participants) => {
           console.log('User joined:', socketId, 'Total participants:', participants.length);
           
-          // CRITICAL: Don't create peer connection with yourself!
           if (socketId === socketRef.current.id) {
             console.log('Ignoring self join event');
             return;
           }
           
-          // Check if peer already exists to prevent duplicates
           const existingPeer = peersRef.current.find((p) => p.peerID === socketId);
           if (existingPeer) {
             console.log('Peer already exists, skipping duplicate:', socketId);
@@ -328,11 +368,9 @@ const VideoMeet = () => {
           setPeers([...peersRef.current]);
         };
 
-        // Define all event handler functions
         const handleSignal = (incomingSignal, callerID) => {
           console.log('Received signal from:', callerID, 'Signal type:', incomingSignal?.type);
           
-          // Validate signal data
           if (!incomingSignal || typeof incomingSignal !== 'object') {
             console.error('Invalid signal data received:', incomingSignal);
             return;
@@ -343,7 +381,6 @@ const VideoMeet = () => {
             return;
           }
           
-          // CRITICAL: Don't create peer connection with yourself
           if (callerID === socketRef.current.id) {
             console.log('Ignoring signal from self:', callerID);
             return;
@@ -356,7 +393,6 @@ const VideoMeet = () => {
               console.log('Successfully signaled existing peer:', callerID);
             } catch (err) {
               console.error('Error signaling existing peer:', err);
-              // Remove broken peer
               const updatedPeers = peersRef.current.filter((p) => p.peerID !== callerID);
               peersRef.current = updatedPeers;
               setPeers(updatedPeers);
@@ -374,7 +410,6 @@ const VideoMeet = () => {
               };
               peersRef.current.push(newPeerObj);
               
-              // Double-check for duplicates before state update
               setPeers((prevPeers) => {
                 const isDuplicate = prevPeers.some(p => p.peerID === callerID);
                 if (isDuplicate) {
@@ -427,7 +462,23 @@ const VideoMeet = () => {
         const handleSocketError = (errorMsg) => {
           console.error('Socket error:', errorMsg);
           const raw = errorMsg?.code || errorMsg?.message || '';
-          setError(translateErrorMessage(raw, i18n.t, 'meeting:errors.genericError'));
+          const translated = translateErrorMessage(raw, i18n.t, 'meeting:errors.genericError');
+          if (
+            errorMsg?.code === 'MEETING_PRIVATE' ||
+            errorMsg?.code === 'MEETING_GRANT_EXPIRED' ||
+            errorMsg?.requiresPassword
+          ) {
+            try {
+              sessionStorage.removeItem(`apna_meeting_grant_${normalizedMeetingId}`);
+            } catch {}
+            accessGrantRef.current = null;
+            hasJoinedRef.current = false;
+            setPasswordError(translated);
+            setNeedsPassword(true);
+            setConnectionStatus('password_required');
+            return;
+          }
+          setError(translated);
         };
 
         // ==================== TRANSCRIPT EVENT HANDLERS ====================
@@ -454,7 +505,6 @@ const VideoMeet = () => {
         if (!isEffectActive || !socketRef.current) {
           return;
         }
-        // Register all event listeners
         socketRef.current.on('user-joined', handleUserJoined);
         socketRef.current.on('signal', handleSignal);
         socketRef.current.on('user-left', handleUserLeft);
@@ -464,8 +514,7 @@ const VideoMeet = () => {
         socketRef.current.on('transcript-started', handleTranscriptStarted);
         socketRef.current.on('transcript-segment', handleTranscriptSegment);
         socketRef.current.on('transcript-stopped', handleTranscriptStopped);
-      })
-      .catch((error) => {
+      } catch (error) {
         if (!isEffectActive) return;
         console.error('Error accessing media devices:', error);
         mediaErrorRef.current = true;
@@ -481,13 +530,17 @@ const VideoMeet = () => {
         }
         
         setError(errorKey);
-      });
+      }
+    };
+
+    initializeMeeting();
 
     return () => {
       // Cleanup
       isEffectActive = false;
       console.log('Cleaning up meeting...');
-      iceAbortController.abort();
+      requestAbortController.abort();
+      if (iceTimeout) clearTimeout(iceTimeout);
       
       // Clear race condition flag
       isStoppingScreenShareRef.current = false;
@@ -534,7 +587,7 @@ const VideoMeet = () => {
       peersRef.current = [];
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meetingId, token, navigate]);
+  }, [meetingId, token, navigate, authRevision]);
 
   const createPeer = (userToSignal, callerID, stream) => {
     const peer = new Peer({
@@ -1348,6 +1401,78 @@ const VideoMeet = () => {
     if (!value || typeof value !== 'string') return '';
     return value.includes(':') ? t(value, { defaultValue: value }) : value;
   };
+
+  const handlePrivatePasswordSubmit = async (e) => {
+    e.preventDefault();
+    if (!meetingPassword.trim() || isVerifyingPassword) return;
+    setIsVerifyingPassword(true);
+    setPasswordError('');
+    try {
+      const normalizedMeetingId = (meetingId || '').trim().toUpperCase();
+      const result = await validateMeetingAccess(normalizedMeetingId, meetingPassword);
+      if (result.success) {
+        accessGrantRef.current = result.accessGrant || null;
+        setMeetingPassword('');
+        setNeedsPassword(false);
+        setConnectionStatus('connecting');
+        setAuthRevision((v) => v + 1);
+      } else {
+        setPasswordError(result.error || t('errors:incorrectPassword'));
+      }
+    } finally {
+      setIsVerifyingPassword(false);
+    }
+  };
+
+  if (needsPassword || connectionStatus === 'password_required') {
+    return (
+      <div className={styles.videoContainer}>
+        <div className={styles.errorContainer}>
+          <h2>{t('home:joinModal.title')}</h2>
+          <p>{t('meeting:meetingIdLabel', { id: (meetingId || '').trim().toUpperCase() })}</p>
+          <p>{t('home:joinModal.description')}</p>
+          <form onSubmit={handlePrivatePasswordSubmit} className={styles.passwordPromptBox}>
+            <label htmlFor="privateMeetingPassword" className={styles.passwordPromptLabel}>
+              {t('home:joinModal.passwordLabel')}
+            </label>
+            <input
+              id="privateMeetingPassword"
+              type="password"
+              value={meetingPassword}
+              onChange={(e) => {
+                setMeetingPassword(e.target.value);
+                if (passwordError) setPasswordError('');
+              }}
+              placeholder={t('home:joinModal.passwordPlaceholder')}
+              className={styles.passwordPromptInput}
+              autoFocus
+            />
+            {passwordError && (
+              <div className={styles.passwordPromptError} role="alert">
+                {resolveDisplayText(passwordError)}
+              </div>
+            )}
+            <div className={styles.errorActions}>
+              <button
+                type="submit"
+                className={styles.btn}
+                disabled={isVerifyingPassword || !meetingPassword.trim()}
+              >
+                {isVerifyingPassword ? t('home:joinModal.joining') : t('home:joinModal.confirm')}
+              </button>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                onClick={() => navigate('/home')}
+              >
+                {t('common:backToHome')}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   if (connectionStatus === 'connecting') {
     return (

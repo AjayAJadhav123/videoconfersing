@@ -1,6 +1,26 @@
 import crypto from "crypto";
 import { Meeting } from "../models/meeting.model.js";
 import { User } from "../models/user.model.js";
+import { issueMeetingAccessGrant } from "../middleware/auth.middleware.js";
+
+const getMeetingTimeoutMs = () => {
+    const minutes = parseInt(process.env.MEETING_TIMEOUT_MINUTES, 10);
+    const validMinutes = Number.isFinite(minutes) && minutes > 0 ? minutes : 240;
+    return validMinutes * 60 * 1000;
+};
+
+export const expireMeetingIfTimedOut = async (meeting) => {
+    if (!meeting || !meeting.isActive) return false;
+    const referenceDate = meeting.createdAt ? new Date(meeting.createdAt).getTime() : 0;
+    if (!referenceDate) return false;
+    if (Date.now() - referenceDate > getMeetingTimeoutMs()) {
+        meeting.isActive = false;
+        meeting.endedAt = new Date();
+        await meeting.save();
+        return true;
+    }
+    return false;
+};
 
 // Generate a cryptographically random meeting code
 const generateMeetingCode = () => {
@@ -119,6 +139,7 @@ export const createMeeting = async (req, res) => {
         res.status(201).json({
             success: true,
             message: "Meeting created successfully",
+            accessGrant: meeting.isPrivate ? issueMeetingAccessGrant(userId, meetingCode) : null,
             meeting: {
                 meetingCode,
                 isPrivate: meeting.isPrivate,
@@ -152,7 +173,7 @@ export const validateMeetingAccess = async (req, res) => {
         // Find meeting
         const meeting = await Meeting.findOne({ meetingCode, isActive: true });
         
-        if (!meeting) {
+        if (!meeting || await expireMeetingIfTimedOut(meeting)) {
             return res.status(404).json({
                 success: false,
                 message: "Meeting not found or has ended"
@@ -191,10 +212,12 @@ export const validateMeetingAccess = async (req, res) => {
         const isParticipant = meeting.participants.some(
             p => p.userId.toString() === userId.toString()
         );
+        const accessGrant = meeting.isPrivate ? issueMeetingAccessGrant(userId, meeting.meetingCode) : null;
 
         res.status(200).json({
             success: true,
             message: "Access granted",
+            accessGrant,
             meeting: {
                 meetingCode: meeting.meetingCode,
                 isPrivate: meeting.isPrivate,
@@ -229,12 +252,14 @@ export const getMeetingInfo = async (req, res) => {
         const sanitizedCode = meetingCode.trim().toUpperCase();
         const meeting = await Meeting.findOne({ meetingCode: sanitizedCode, isActive: true });
         
-        if (!meeting) {
+        if (!meeting || await expireMeetingIfTimedOut(meeting)) {
             return res.status(404).json({
                 success: false,
                 message: "Meeting not found or has ended"
             });
         }
+
+        const isHost = Boolean(req.user?.userId && meeting.isHost(req.user.userId));
 
         res.status(200).json({
             success: true,
@@ -242,6 +267,7 @@ export const getMeetingInfo = async (req, res) => {
                 meetingCode: meeting.meetingCode,
                 isPrivate: meeting.isPrivate,
                 requiresPassword: meeting.isPrivate && !!meeting.password,
+                isHost,
                 hostUsername: meeting.hostUsername,
                 participantCount: meeting.participants.length,
                 createdAt: meeting.createdAt
@@ -308,13 +334,31 @@ export const getIceServers = async (req, res) => {
         ];
 
         const rawTurnUrl = process.env.TURN_URL || process.env.TURN_SERVER_URL || "";
-        const turnUsername = (process.env.TURN_USERNAME || process.env.TURN_SERVER_USERNAME || "").trim();
-        const turnCredential = (process.env.TURN_CREDENTIAL || process.env.TURN_SERVER_CREDENTIAL || "").trim();
+        const turnStaticAuthSecret = (process.env.TURN_STATIC_AUTH_SECRET || "").trim();
+        const staticUsername = (process.env.TURN_USERNAME || process.env.TURN_SERVER_USERNAME || "").trim();
+        const staticCredential = (process.env.TURN_CREDENTIAL || process.env.TURN_SERVER_CREDENTIAL || "").trim();
 
         const turnUrls = rawTurnUrl
             .split(",")
             .map((u) => u.trim())
-            .filter(Boolean);
+            .filter((u) => /^turns?:/i.test(u));
+
+        let turnUsername = staticUsername;
+        let turnCredential = staticCredential;
+        let turnAuthMode = "static";
+
+        // Generate short-lived HMAC-SHA1 TURN REST credentials when TURN_STATIC_AUTH_SECRET is configured (coturn use-auth-secret)
+        if (turnUrls.length > 0 && turnStaticAuthSecret) {
+            const ttlSeconds = parseInt(process.env.TURN_CREDENTIAL_TTL_SECONDS, 10) || 3600;
+            const expiryTimestamp = Math.floor(Date.now() / 1000) + ttlSeconds;
+            const userTag = String(req.user?.userId || "participant").replace(/[^a-zA-Z0-9_-]/g, "");
+            turnUsername = `${expiryTimestamp}:${userTag}`;
+            turnCredential = crypto
+                .createHmac("sha1", turnStaticAuthSecret)
+                .update(turnUsername)
+                .digest("base64");
+            turnAuthMode = "ephemeral-hmac";
+        }
 
         const turnConfigured = turnUrls.length > 0 && Boolean(turnUsername) && Boolean(turnCredential);
         if (turnConfigured) {
@@ -329,6 +373,7 @@ export const getIceServers = async (req, res) => {
         res.status(200).json({
             success: true,
             turnConfigured,
+            turnAuthMode: turnConfigured ? turnAuthMode : "none",
             iceServers,
             iceCandidatePoolSize: 10,
         });

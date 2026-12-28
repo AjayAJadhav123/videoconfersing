@@ -1,5 +1,4 @@
-import dotenv from "dotenv";
-dotenv.config();
+import "dotenv/config";
 
 import express from "express";
 import { createServer } from "http";
@@ -15,10 +14,18 @@ import transcriptionRoutes from "./routes/transcription.routes.js";
 const app = express();
 app.disable('x-powered-by');
 
+// Trust explicit reverse-proxy hop count (Render/Vercel edge = 1 hop); ignore arbitrary spoofed headers locally
+const rawTrustProxy = process.env.TRUST_PROXY_HOPS ?? ((process.env.NODE_ENV === 'production' || process.env.RENDER) ? '1' : '0');
+const trustProxyHops = Number.parseInt(rawTrustProxy, 10);
+app.set('trust proxy', Number.isInteger(trustProxyHops) && trustProxyHops > 0 ? trustProxyHops : false);
+
 app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    if (process.env.NODE_ENV === 'production') {
+        res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+    }
     next();
 });
 const server = createServer(app);
@@ -66,8 +73,8 @@ app.use(cors({
     maxAge: 86400 // 24 hours
 }));
 
-app.use(express.json({ limit: "40mb" }));
-app.use(express.urlencoded({ limit: "40kb", extended: true }));
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ limit: "64kb", extended: true }));
 
 // Rate limiting for authentication endpoints
 const authLimiter = rateLimit({
@@ -139,11 +146,15 @@ app.use((req, res) => {
 
 // Error handling middleware
 app.use((err, req, res, next) => {
-    console.error('Error:', err.message);
     const statusCode = err.statusCode || err.status || 500;
+    console.error('Error:', statusCode, err.name || 'Error');
+    const isProduction = process.env.NODE_ENV === 'production';
+    const safeMessage = (isProduction && statusCode >= 500)
+        ? "Internal server error"
+        : (err.message || "Internal server error");
     res.status(statusCode).json({
         success: false,
-        message: err.message || "Internal server error"
+        message: safeMessage
     });
 });
 
@@ -173,9 +184,27 @@ const start = async () => {
         
         // Use provided URI or default to local in development
         const connectionString = mongoUri || "mongodb://127.0.0.1:27017/videoconference";
+
+        mongoose.connection.on('disconnected', () => {
+            console.warn('⚠️ MongoDB disconnected. Waiting for automatic driver reconnection...');
+        });
+        mongoose.connection.on('reconnected', () => {
+            console.log('✓ MongoDB reconnected successfully');
+        });
+        mongoose.connection.on('error', (dbErr) => {
+            console.error('❌ MongoDB runtime error:', dbErr.message);
+        });
         
-        const connectionDb = await mongoose.connect(connectionString);
+        const connectionDb = await mongoose.connect(connectionString, {
+            serverSelectionTimeoutMS: 10000,
+            socketTimeoutMS: 45000,
+        });
         console.log(`✓ MONGO Connected DB Host: ${connectionDb.connection.host}`);
+        console.log(`✓ Express trust proxy setting: ${app.get('trust proxy')}`);
+        const hasTurnUrl = Boolean((process.env.TURN_URL || process.env.TURN_SERVER_URL || '').trim());
+        const hasTurnSecret = Boolean((process.env.TURN_STATIC_AUTH_SECRET || '').trim());
+        const hasTurnStatic = Boolean((process.env.TURN_USERNAME || process.env.TURN_SERVER_USERNAME || '').trim() && (process.env.TURN_CREDENTIAL || process.env.TURN_SERVER_CREDENTIAL || '').trim());
+        console.log(`✓ WebRTC ICE mode: ${(hasTurnUrl && (hasTurnSecret || hasTurnStatic)) ? 'STUN + TURN configured' : 'STUN only (TURN not configured)'}`);
         
         server.listen(app.get("port"), () => {
             console.log(`✓ Server is running on port ${app.get("port")}`);

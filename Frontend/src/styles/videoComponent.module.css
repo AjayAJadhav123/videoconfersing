@@ -251,7 +251,59 @@
   color: white;
   border: none;
   cursor: pointer;
-  transition: all 0.3s ease;
+}
+
+.errorActions .btnSecondary {
+  padding: 12px 28px;
+  font-size: 1rem;
+  border-radius: 8px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.12);
+  color: white;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+}
+
+.passwordPromptBox {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 420px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 12px;
+  padding: 24px;
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.passwordPromptLabel {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.passwordPromptInput {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(0, 0, 0, 0.35);
+  color: #ffffff;
+  font-size: 1rem;
+  box-sizing: border-box;
+}
+
+.passwordPromptInput:focus {
+  outline: none;
+  border-color: #667eea;
+}
+
+.passwordPromptError {
+  color: #ff8a8a;
+  font-size: 0.9rem;
+  font-weight: 500;
 }
 
 .errorActions .btn:hover {

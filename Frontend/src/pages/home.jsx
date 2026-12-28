@@ -171,6 +171,9 @@ const Home = () => {
                   {t('home:joinBtn')}
                 </button>
               </form>
+              {error && !showCreateDialog && !showJoinDialog && (
+                <div className="error-message" style={{ marginTop: '12px' }}>{error}</div>
+              )}
             </div>
           </div>
         </div>

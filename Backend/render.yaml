@@ -2,20 +2,33 @@ services:
   - type: web
     name: apna-video-call-backend
     env: node
-    plan: free
+    # Paid always-on single instance avoids free-tier WebSocket sleep and preserves in-memory room state (scale >1 requires Redis adapter)
+    plan: starter
     region: oregon
-    buildCommand: npm install
+    buildCommand: npm install --omit=dev
     startCommand: npm start
     envVars:
       - key: NODE_ENV
         value: production
       - key: PORT
         value: 10000
+      - key: TRUST_PROXY_HOPS
+        value: 1
       - key: JWT_SECRET
         sync: false
       - key: MONGODB_URI
         sync: false
       - key: ALLOWED_ORIGINS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TURN_URL
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
+      - key: TURN_STATIC_AUTH_SECRET
         sync: false
       - key: MAX_PARTICIPANTS_PER_MEETING
         value: 10

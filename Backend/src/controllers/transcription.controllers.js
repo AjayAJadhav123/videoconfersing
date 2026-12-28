@@ -1,5 +1,6 @@
-import { Transcript } from "../models/transcript.model.js";
+import { Transcript, MAX_TRANSCRIPT_SEGMENTS } from "../models/transcript.model.js";
 import { Meeting } from "../models/meeting.model.js";
+import { sanitizeString } from "../middleware/validation.middleware.js";
 
 /**
  * Start a new transcription session
@@ -11,7 +12,7 @@ export const startTranscription = async (req, res) => {
         const userId = req.user?.userId || req.user?._id; // From JWT middleware (decoded token)
         const username = req.user?.username;
 
-        console.log('Start transcription request:', { meetingCode, userId, username, user: req.user });
+        console.log('Start transcription request:', { meetingCode, hasUserId: Boolean(userId) });
 
         // Validate meeting code as strict string to prevent NoSQL operator injection
         if (!meetingCode || typeof meetingCode !== 'string') {
@@ -174,8 +175,8 @@ export const addSegment = async (req, res) => {
         });
 
         if (!transcript) {
-            // Log warning for late-arriving segments (after transcription stopped)
-            console.warn(`⚠️ Segment arrived after transcription ended for ${meetingCode}: "${text}"`);
+            // Log warning for late-arriving segments without exposing raw transcript contents
+            console.warn(`⚠️ Segment arrived after transcription ended for ${meetingCode} (length=${text.length})`);
             
             return res.status(410).json({
                 success: false,
@@ -183,8 +184,25 @@ export const addSegment = async (req, res) => {
             });
         }
 
+        if (transcript.segments.length >= MAX_TRANSCRIPT_SEGMENTS) {
+            return res.status(400).json({
+                success: false,
+                message: 'Maximum transcript segment limit reached for this meeting.'
+            });
+        }
+
+        const safeSpeaker = sanitizeString(speaker);
+        const safeText = sanitizeString(text);
+        const safeSpeakerId = sanitizeString(speakerId);
+        if (!safeSpeaker || !safeText || !safeSpeakerId) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid transcript segment content'
+            });
+        }
+
         // Add segment
-        await transcript.addSegment(speaker, speakerId, text, confidence || 1);
+        await transcript.addSegment(safeSpeaker, safeSpeakerId, safeText, confidence || 1);
 
         return res.status(200).json({
             success: true,

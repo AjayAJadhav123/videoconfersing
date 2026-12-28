@@ -14,6 +14,23 @@ export const useAuth = () => {
   return context;
 };
 
+const isTokenExpiredOrMalformed = (rawToken) => {
+  if (!rawToken || typeof rawToken !== 'string') return true;
+  const parts = rawToken.split('.');
+  if (parts.length !== 3) return true;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded));
+    if (typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now()) {
+      return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+};
+
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(null);
@@ -22,14 +39,20 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     // Check for existing token in localStorage
-    // NOTE: localStorage is vulnerable to XSS. In production, consider using httpOnly cookies
+    // NOTE: localStorage is used because Frontend (Vercel) and Backend (Render) are cross-site origins;
+    // moving to HttpOnly cookies requires shared eTLD+1 domain + CSRF protection.
     const storedToken = localStorage.getItem('token');
     const storedUser = localStorage.getItem('user');
     
     if (storedToken && storedUser) {
       try {
-        setToken(storedToken);
-        setUser(JSON.parse(storedUser));
+        if (isTokenExpiredOrMalformed(storedToken)) {
+          localStorage.removeItem('token');
+          localStorage.removeItem('user');
+        } else {
+          setToken(storedToken);
+          setUser(JSON.parse(storedUser));
+        }
       } catch (err) {
         console.error('Error parsing stored user data:', err);
         localStorage.removeItem('token');
@@ -136,9 +159,18 @@ export const AuthProvider = ({ children }) => {
       );
 
       if (response.data.success) {
+        if (response.data.accessGrant && response.data.meeting?.meetingCode) {
+          try {
+            sessionStorage.setItem(
+              `apna_meeting_grant_${response.data.meeting.meetingCode}`,
+              response.data.accessGrant
+            );
+          } catch {}
+        }
         return { 
           success: true, 
-          meeting: response.data.meeting 
+          meeting: response.data.meeting,
+          accessGrant: response.data.accessGrant || null
         };
       }
     } catch (err) {
@@ -164,9 +196,19 @@ export const AuthProvider = ({ children }) => {
       );
 
       if (response.data.success) {
+        const sanitizedCode = String(meetingCode).trim().toUpperCase();
+        if (response.data.accessGrant) {
+          try {
+            sessionStorage.setItem(
+              `apna_meeting_grant_${sanitizedCode}`,
+              response.data.accessGrant
+            );
+          } catch {}
+        }
         return { 
           success: true, 
-          meeting: response.data.meeting 
+          meeting: response.data.meeting,
+          accessGrant: response.data.accessGrant || null
         };
       }
     } catch (err) {

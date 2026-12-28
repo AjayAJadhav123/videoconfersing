@@ -2,8 +2,9 @@ import httpStatus from "http-status";
 import { User } from "../models/user.model.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
+import { getJwtSecret } from "../middleware/auth.middleware.js";
 
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key-change-in-production";
+const DUMMY_PASSWORD_HASH = "$2b$10$CwTycUXWue0Thq9StjUM0uJ8hN2k2D7i1V0E2b2zB7M8H9hS7p7mK";
 
 const login = async (req, res) => {
     const { username, password } = req.body;
@@ -15,7 +16,8 @@ const login = async (req, res) => {
     try {
         const user = await User.findOne({ username });
         if (!user) {
-            return res.status(httpStatus.NOT_FOUND).json({ message: "User not found" });
+            await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
+            return res.status(httpStatus.UNAUTHORIZED).json({ message: "Invalid credentials" });
         }
         
         const isPasswordValid = await bcrypt.compare(password, user.password);
@@ -27,7 +29,7 @@ const login = async (req, res) => {
                     username: user.username,
                     name: user.name
                 },
-                JWT_SECRET,
+                getJwtSecret(),
                 { expiresIn: '7d' }
             );
 

@@ -1,14 +1,14 @@
 import { Server } from "socket.io";
 import jwt from "jsonwebtoken";
 import { Meeting } from "../models/meeting.model.js";
+import { getJwtSecret, verifyMeetingAccessGrant } from "../middleware/auth.middleware.js";
+import { expireMeetingIfTimedOut } from "./meeting.controllers.js";
 import { 
     validateChatMessage, 
     validateJoinCallPayload, 
     validateSignalPayload,
     sanitizeString
 } from "../middleware/validation.middleware.js";
-
-const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key-change-in-production";
 
 let connections = {};
 let socketToRoom = {};
@@ -117,58 +117,36 @@ export const connectToSocket = (server) => {
     console.log('Socket.IO server initialized with CORS origins:', allowedOrigins.join(', '));
     console.log('Socket.IO transport: polling + websocket upgrade');
 
-    // Socket.IO authentication middleware
+    // Socket.IO authentication middleware (never log raw tokens, prefixes, or decoded PII payloads)
     io.use((socket, next) => {
         try {
-            console.log('🔐 Socket auth attempt - checking token...');
-            
-            // Try multiple places to get the token
             let token = null;
             
-            // 1. Try auth object (recommended)
             if (socket.handshake.auth && socket.handshake.auth.token) {
                 token = socket.handshake.auth.token;
-                console.log('✓ Token found in auth object');
-            }
-            // 2. Try query string
-            else if (socket.handshake.query && socket.handshake.query.token) {
+            } else if (socket.handshake.query && socket.handshake.query.token) {
                 token = socket.handshake.query.token;
-                console.log('✓ Token found in query string');
-            }
-            // 3. Try headers
-            else if (socket.handshake.headers && socket.handshake.headers.authorization) {
+            } else if (socket.handshake.headers && socket.handshake.headers.authorization) {
                 const authHeader = socket.handshake.headers.authorization;
                 if (authHeader.startsWith('Bearer ')) {
                     token = authHeader.substring(7);
-                    console.log('✓ Token found in authorization header');
                 }
             }
             
             if (!token) {
-                console.warn('❌ Socket connection rejected: No token provided');
-                console.warn('  Auth object:', socket.handshake.auth);
-                console.warn('  Query:', socket.handshake.query);
+                console.warn('❌ Socket connection rejected: Missing auth token');
                 return next(new Error('No token provided'));
             }
 
-            console.log('🔐 Token received, length:', token.length, 'starts with:', token.substring(0, 30) + '...');
-
-            // Verify JWT token
             try {
-                const decoded = jwt.verify(token, JWT_SECRET);
-                console.log('✓ Token verified successfully');
-                console.log('  Decoded:', JSON.stringify(decoded, null, 2));
-                
-                // Attach user info to socket
+                const decoded = jwt.verify(token, getJwtSecret());
                 socket.userId = decoded.userId;
                 socket.username = decoded.username;
                 
                 console.log(`✓ Socket authenticated: ${socket.id} | User: ${socket.username}`);
                 next();
             } catch (tokenError) {
-                console.error('❌ Token verification failed:', tokenError.message);
-                console.error('  Error name:', tokenError.name);
-                console.error('  JWT_SECRET match:', JWT_SECRET === process.env.JWT_SECRET);
+                console.error('❌ Socket token verification failed:', tokenError.name);
                 return next(new Error(`Token verification failed: ${tokenError.message}`));
             }
         } catch (error) {
@@ -177,7 +155,28 @@ export const connectToSocket = (server) => {
         }
     });
 
-    console.log('Socket.IO server initialized with CORS origins:', allowedOrigins.join(', '));
+    // Periodic cleanup of timed-out idle meetings when no sockets are connected
+    const cleanupMinutes = parseInt(process.env.MEETING_TIMEOUT_MINUTES, 10) || 240;
+    const cleanupIntervalMs = 10 * 60 * 1000;
+    const meetingTimeoutTimer = setInterval(async () => {
+        try {
+            const cutoff = new Date(Date.now() - cleanupMinutes * 60 * 1000);
+            const staleMeetings = await Meeting.find({ isActive: true, createdAt: { $lt: cutoff } }).select('meetingCode');
+            const inactiveCodes = staleMeetings
+                .map((m) => m.meetingCode)
+                .filter((code) => !connections[code] || connections[code].length === 0);
+            if (inactiveCodes.length > 0) {
+                await Meeting.updateMany(
+                    { meetingCode: { $in: inactiveCodes }, isActive: true },
+                    { $set: { isActive: false, endedAt: new Date() } }
+                );
+                console.log(`✓ Expired ${inactiveCodes.length} timed-out inactive meeting(s)`);
+            }
+        } catch (err) {
+            console.error('Meeting timeout cleanup error:', err.message);
+        }
+    }, cleanupIntervalMs);
+    meetingTimeoutTimer.unref?.();
 
     io.on("connection", (socket) => {
         console.log("✓ User connected:", socket.id, "| User:", socket.username, "| Transport:", socket.conn.transport.name);
@@ -211,14 +210,15 @@ export const connectToSocket = (server) => {
                 }
 
                 const meetingCode = validation.sanitizedCode;
+                const accessGrant = validation.accessGrant;
 
-                // Check if meeting exists and is active
+                // Check if meeting exists and is active (and not timed out)
                 const meeting = await Meeting.findOne({ 
                     meetingCode, 
                     isActive: true 
                 });
 
-                if (!meeting) {
+                if (!meeting || await expireMeetingIfTimedOut(meeting)) {
                     socket.emit("error", { 
                         message: "Meeting not found or has ended",
                         code: "MEETING_NOT_FOUND"
@@ -232,14 +232,19 @@ export const connectToSocket = (server) => {
                     p => p.userId.toString() === socket.userId.toString()
                 );
 
-                // For private meetings, only host and existing participants can join
-                // (password validation should happen via REST API before joining)
-                if (meeting.isPrivate && !isHost && !isExistingParticipant) {
-                    socket.emit("error", { 
-                        message: "Unauthorized: This is a private meeting",
-                        code: "MEETING_PRIVATE"
-                    });
-                    return;
+                // For private meetings, non-host guests must present a valid short-lived room-scoped access grant
+                if (meeting.isPrivate && !isHost) {
+                    const grantCheck = verifyMeetingAccessGrant(accessGrant, socket.userId, meetingCode);
+                    if (!grantCheck.valid) {
+                        socket.emit("error", { 
+                            message: grantCheck.expired
+                                ? "Meeting access expired. Please re-enter the meeting password."
+                                : "Unauthorized: This is a private meeting",
+                            code: grantCheck.expired ? "MEETING_GRANT_EXPIRED" : "MEETING_PRIVATE",
+                            requiresPassword: true
+                        });
+                        return;
+                    }
                 }
 
                 // Check participant limit

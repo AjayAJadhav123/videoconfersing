@@ -394,6 +394,7 @@
     "hostOnlyEnd": "Only the host can end the meeting",
     "meetingFull": "Meeting is full. Maximum participants reached.",
     "meetingPrivate": "Unauthorized: This is a private meeting",
+    "grantExpired": "Your meeting access has expired. Please enter the meeting password again.",
     "notInMeeting": "You must join the meeting first",
     "rateLimited": "Too many requests. Please wait and try again.",
     "authRateLimited": "Too many authentication attempts, please try again later.",

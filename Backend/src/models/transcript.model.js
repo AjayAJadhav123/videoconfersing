@@ -1,5 +1,7 @@
 import mongoose, { Schema } from "mongoose";
 
+export const MAX_TRANSCRIPT_SEGMENTS = 5000;
+
 const transcriptSegmentSchema = new Schema({
     speaker: {
         type: String,
@@ -78,6 +80,9 @@ transcriptSchema.index({ meetingId: 1 });
 
 // Method to add a segment
 transcriptSchema.methods.addSegment = function(speaker, speakerId, text, confidence = 1) {
+    if (this.segments.length >= MAX_TRANSCRIPT_SEGMENTS) {
+        throw new Error(`Maximum transcript segment capacity (${MAX_TRANSCRIPT_SEGMENTS}) reached`);
+    }
     this.segments.push({
         speaker,
         speakerId,

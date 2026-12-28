@@ -9,6 +9,7 @@ const BACKEND_MESSAGE_KEY_MAP = [
   { match: /incorrect password|wrong password/i, key: 'errors:incorrectPassword' },
   { match: /only the host can end/i, key: 'errors:hostOnlyEnd' },
   { match: /meeting is full/i, key: 'errors:meetingFull' },
+  { match: /meeting access grant expired|access expired|re-enter the meeting password/i, key: 'errors:grantExpired' },
   { match: /private meeting/i, key: 'errors:meetingPrivate' },
   { match: /not in a meeting|join the meeting first/i, key: 'errors:notInMeeting' },
   { match: /too many authentication attempts/i, key: 'errors:authRateLimited' },
@@ -37,6 +38,7 @@ export const translateErrorMessage = (rawMessage, t, fallbackKey = 'errors:unexp
     MEETING_FULL: 'errors:meetingFull',
     MEETING_NOT_FOUND: 'errors:meetingNotFound',
     MEETING_PRIVATE: 'errors:meetingPrivate',
+    MEETING_GRANT_EXPIRED: 'errors:grantExpired',
   };
 
   if (codeMap[rawMessage]) {

@@ -146,13 +146,24 @@ export const validateChatMessage = (data, sender) => {
     };
 };
 
-// Validate Socket.IO join-call payload
-export const validateJoinCallPayload = (meetingCode) => {
-    if (!meetingCode || typeof meetingCode !== 'string') {
+// Validate Socket.IO join-call payload (supports string meetingCode or { meetingCode, accessGrant })
+export const validateJoinCallPayload = (payload) => {
+    const rawCode = typeof payload === 'string'
+        ? payload
+        : (payload && typeof payload === 'object' && !Array.isArray(payload) ? payload.meetingCode : null);
+    const rawGrant = (payload && typeof payload === 'object' && !Array.isArray(payload))
+        ? payload.accessGrant
+        : undefined;
+
+    if (!rawCode || typeof rawCode !== 'string') {
         return { isValid: false, error: "Invalid meeting code format" };
     }
 
-    const sanitized = validator.trim(meetingCode).toUpperCase();
+    if (rawGrant !== undefined && rawGrant !== null && (typeof rawGrant !== 'string' || rawGrant.length > 2048)) {
+        return { isValid: false, error: "Invalid meeting access grant format" };
+    }
+
+    const sanitized = validator.trim(rawCode).toUpperCase();
     
     if (!isValidMeetingCode(sanitized)) {
         return { 
@@ -161,7 +172,11 @@ export const validateJoinCallPayload = (meetingCode) => {
         };
     }
 
-    return { isValid: true, sanitizedCode: sanitized };
+    return {
+        isValid: true,
+        sanitizedCode: sanitized,
+        accessGrant: typeof rawGrant === 'string' && rawGrant.trim() ? rawGrant.trim() : null
+    };
 };
 
 // Validate Socket.IO signal payload
