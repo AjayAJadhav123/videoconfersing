@@ -183,6 +183,11 @@
   transform: scale(1.1);
 }
 
+.meeting-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .meeting-details h3 {
   font-size: 1.2rem;
   color: #333;
@@ -234,7 +239,7 @@
 
 @media (max-width: 768px) {
   .history-content {
-    padding: 40px 20px;
+    padding: 32px 16px 96px;
   }
 
   .history-header h1 {
@@ -248,13 +253,21 @@
   .meeting-card {
     flex-direction: column;
     text-align: center;
-    gap: 20px;
-    padding: 25px 20px;
+    gap: 16px;
+    padding: 22px 18px;
   }
 
   .meeting-info {
     flex-direction: column;
     text-align: center;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .meeting-date,
+  .meeting-duration {
+    justify-content: center;
+    flex-wrap: wrap;
   }
 
   .meeting-icon {
@@ -265,10 +278,11 @@
 
   .meeting-card .btn-secondary {
     width: 100%;
+    min-height: 44px;
   }
 
   .empty-state {
-    padding: 60px 20px;
+    padding: 50px 20px;
   }
 
   .empty-state h3 {
@@ -293,7 +307,12 @@
     padding: 20px 15px;
   }
 
-  .meeting-details h3 {
+  .meeting-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.meeting-details h3 {
     font-size: 1.1rem;
   }
 

@@ -2,6 +2,9 @@
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
   background: radial-gradient(ellipse at center, #1b2735 0%, #090a0f 100%);
   color: white;
   position: relative;
@@ -53,11 +56,20 @@
   position: relative;
 }
 
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
 .meetingInfo {
   display: flex;
   align-items: center;
   gap: 15px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 .meetingInfo h2 {
@@ -152,7 +164,11 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 100vh;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 24px 16px;
+  overflow-y: auto;
+  text-align: center;
   gap: 20px;
   color: #ffffff;
 }
@@ -185,11 +201,13 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  height: 100vh;
-  gap: 25px;
+  justify-content: safe center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow-y: auto;
+  gap: 20px;
   color: #ffffff;
-  padding: 40px 20px;
+  padding: 32px 16px 88px;
   text-align: center;
 }
 
@@ -313,12 +331,22 @@
 
 .notificationBar {
   position: fixed;
-  top: 70px;
+  top: 72px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 1000;
   max-width: 500px;
-  width: 90%;
+  width: calc(100% - 24px);
+}
+
+.transcriptError {
+  position: fixed;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  max-width: 500px;
+  width: calc(100% - 24px);
 }
 
 .chatBadge {
@@ -626,157 +654,465 @@
 }
 
 @media (max-width: 968px) {
+  .header {
+    padding: 8px 14px;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .headerActions {
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+
+  .videosContainer {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    overflow: hidden;
+  }
+
   .videoGrid {
-    grid-template-columns: 1fr;
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: minmax(0, 1fr);
+    align-content: center;
     padding: 8px;
+    gap: 8px;
+    overflow-y: auto;
+  }
+
+  .videoGrid[data-count="1"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .videoGrid[data-count="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+    align-content: center;
+  }
+
+  .videoGrid[data-count="3"],
+  .videoGrid[data-count="4"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+
+  .videoWrapper {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    aspect-ratio: auto;
+    max-height: 100%;
   }
 
   .chatPanel {
-    position: absolute;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    width: 100%;
-    max-width: 350px;
-    z-index: 10;
+    position: relative;
+    width: 300px;
+    max-width: 48%;
+    height: 100%;
+    flex-shrink: 0;
+    z-index: 110;
   }
 
   .controls {
-    flex-wrap: wrap;
-    gap: 10px;
-    padding: 12px 20px;
-    bottom: 20px;
+    position: relative;
+    bottom: auto;
+    left: auto;
+    right: auto;
+    transform: none;
+    flex-shrink: 0;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 16px 16px 0 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.35);
+    flex-wrap: nowrap;
+    justify-content: safe center;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 8px;
+    padding: 8px 10px max(10px, env(safe-area-inset-bottom));
+    z-index: 120;
+  }
+
+  .controls::-webkit-scrollbar {
+    display: none;
   }
 
   .controlBtn {
-    flex: 1;
-    min-width: 100px;
-    padding: 12px 14px;
+    flex: 1 0 64px;
+    min-width: 58px;
+    max-width: 110px;
+    min-height: 48px;
+    padding: 7px 6px;
+    gap: 3px;
+    position: relative;
   }
 
   .controlIcon {
-    font-size: 1.3rem;
+    font-size: 1.2rem;
+    line-height: 1.1;
   }
 
   .controlLabel {
-    font-size: 0.7rem;
+    font-size: 0.68rem;
+    line-height: 1.15;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chatBadge {
+    top: 3px;
+    right: 3px;
+    min-width: 18px;
+    height: 18px;
+    font-size: 0.68rem;
+    padding: 1px 4px;
   }
 }
 
 @media (max-width: 768px) {
   .header {
-    padding: 12px 20px;
+    padding: 8px 12px;
   }
 
   .meetingInfo h2 {
-    font-size: 1.1rem;
+    font-size: 0.98rem;
   }
 
   .copyBtn {
-    font-size: 0.85rem;
-    padding: 6px 12px;
+    font-size: 0.82rem;
+    padding: 6px 10px;
+    min-height: 36px;
   }
 
   .leaveBtn {
-    padding: 8px 18px;
-    font-size: 0.9rem;
+    padding: 7px 14px;
+    font-size: 0.85rem;
+    min-height: 38px;
+    white-space: nowrap;
   }
 
-  .videoGrid {
-    gap: 8px;
+  .videosContainer.videosWithChat {
+    flex-direction: column;
+  }
+
+  .videosContainer.videosWithChat .videoGrid {
+    flex: 1 1 40%;
+    min-height: 120px;
+    max-height: 48%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .videosContainer.videosWithChat .videoGrid[data-count="1"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chatPanel {
+    width: 100%;
+    max-width: 100%;
+    height: 54%;
+    min-height: 0;
+    flex: 0 0 54%;
+    border-left: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.18);
+  }
+
+  .chatHeader {
+    padding: 10px 14px;
+    flex-shrink: 0;
+  }
+
+  .chatHeader button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .chatMessages {
+    padding: 12px 14px;
+    min-height: 0;
+  }
+
+  .chatInput {
+    padding: 8px 12px;
+    flex-shrink: 0;
+  }
+
+  .chatInput input {
+    font-size: 16px;
+    min-height: 44px;
+    min-width: 0;
+  }
+
+  .chatInput button {
+    min-height: 44px;
+    padding: 8px 16px;
+    flex-shrink: 0;
   }
 }
 
 @media (max-width: 600px) {
   .header {
     flex-direction: column;
-    gap: 10px;
-    padding: 15px;
+    align-items: stretch;
+    gap: 6px;
+    padding: max(8px, env(safe-area-inset-top)) 10px 8px;
   }
 
   .meetingInfo {
-    flex-direction: column;
-    text-align: center;
-    gap: 8px;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    text-align: left;
   }
 
   .meetingInfo h2 {
-    font-size: 1rem;
+    font-size: 0.88rem;
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .copyBtn,
-  .leaveBtn {
-    width: 100%;
-    text-align: center;
+  .participantCount {
+    padding: 4px 8px;
+    font-size: 0.78rem;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
-  .chatPanel {
-    max-width: 100%;
+  .copyBtn {
+    width: auto;
+    padding: 6px 10px;
+    font-size: 0.78rem;
+    min-height: 36px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
-  .controls {
-    padding: 10px 15px;
+  .headerActions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
     gap: 8px;
-    bottom: 15px;
-    left: 10px;
-    right: 10px;
-    transform: none;
-    width: calc(100% - 20px);
+    width: 100%;
   }
 
-  .controlBtn {
-    padding: 10px 8px;
-    min-width: 70px;
-    font-size: 0.8rem;
+  .leaveBtn {
+    width: auto;
+    padding: 7px 14px;
+    font-size: 0.82rem;
+    min-height: 38px;
+    white-space: nowrap;
   }
 
-  .controlIcon {
-    font-size: 1.2rem;
-  }
-
-  .controlLabel {
-    font-size: 0.65rem;
-  }
-
-  .chatMessages {
-    padding: 15px;
-  }
-
-  .chatInput {
-    padding: 12px 15px;
-  }
-}
-
-@media (max-width: 480px) {
-  .header {
-    padding: 10px;
+  .notificationBar,
+  .transcriptError {
+    top: 98px;
+    width: calc(100% - 16px);
   }
 
   .videoGrid {
-    padding: 5px;
-    gap: 5px;
+    padding: 6px;
+    gap: 6px;
+  }
+
+  .videoGrid[data-count="2"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+
+  .videoGrid[data-count="3"],
+  .videoGrid[data-count="4"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+
+  .videoLabel {
+    bottom: 6px;
+    left: 6px;
+    right: 6px;
+    padding: 5px 8px;
+    font-size: 0.78rem;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .statusBadge {
+    font-size: 0.7rem;
+    padding: 2px 6px;
+  }
+
+  .controls {
+    padding: 6px 6px max(8px, env(safe-area-inset-bottom));
+    gap: 4px;
+    border-radius: 14px 14px 0 0;
   }
 
   .controlBtn {
-    padding: 8px 6px;
-    min-width: 60px;
+    flex: 1 0 46px;
+    min-width: 44px;
+    min-height: 48px;
+    padding: 6px 3px;
+    border-radius: 10px;
   }
 
   .controlIcon {
-    font-size: 1.1rem;
+    font-size: 1.15rem;
   }
 
   .controlLabel {
     font-size: 0.6rem;
+    line-height: 1.08;
+    white-space: normal;
+    text-align: center;
+    overflow: visible;
+    text-overflow: clip;
   }
 
-  .chatInput input {
-    font-size: 0.9rem;
-    padding: 8px 12px;
+  .errorContainer h2 {
+    font-size: 1.5rem;
   }
 
-  .chatInput button {
-    padding: 8px 16px;
-    font-size: 0.9rem;
+  .errorDetails {
+    padding: 14px 16px;
+  }
+
+  .passwordPromptBox {
+    padding: 18px 16px;
+  }
+
+  .passwordPromptInput {
+    font-size: 16px;
+    min-height: 44px;
+  }
+
+  .errorActions .btn,
+  .errorActions .btnSecondary {
+    width: 100%;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 380px) {
+  .controlBtn {
+    flex: 1 0 44px;
+    min-width: 44px;
+    padding: 6px 2px;
+  }
+
+  .controlLabel {
+    font-size: 0.58rem;
+  }
+
+  .meetingInfo h2 {
+    font-size: 0.8rem;
+  }
+}
+
+@media (max-width: 968px) and (max-height: 500px) {
+  .header {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 12px;
+    gap: 8px;
+  }
+
+  .meetingInfo {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .meetingInfo h2 {
+    font-size: 0.86rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .participantCount,
+  .copyBtn,
+  .leaveBtn {
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 6px 10px;
+    font-size: 0.78rem;
+  }
+
+  .headerActions {
+    width: auto;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 6px;
+  }
+
+  .notificationBar,
+  .transcriptError {
+    top: 56px;
+  }
+
+  .videosContainer,
+  .videosContainer.videosWithChat {
+    flex-direction: row;
+  }
+
+  .videoGrid,
+  .videoGrid[data-count="2"],
+  .videosContainer.videosWithChat .videoGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+    max-height: 100%;
+    flex: 1 1 auto;
+  }
+
+  .videoGrid[data-count="1"],
+  .videosContainer.videosWithChat .videoGrid[data-count="1"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chatPanel {
+    width: 280px;
+    max-width: 45%;
+    height: 100%;
+    flex: 0 0 280px;
+    border-top: none;
+    border-left: 1px solid rgba(255, 255, 255, 0.18);
+  }
+
+  .controls {
+    padding: 6px 10px max(6px, env(safe-area-inset-bottom));
+    gap: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .controlBtn {
+    flex: 1 0 auto;
+    min-height: 44px;
+    padding: 5px 8px;
+    flex-direction: row;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .controlLabel {
+    font-size: 0.7rem;
+    overflow: visible;
+    text-overflow: clip;
   }
 }

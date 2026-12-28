@@ -64,10 +64,12 @@
 
 @media (max-width: 600px) {
   .lang-switcher {
-    padding: 4px 8px;
+    padding: 6px 8px;
+    min-height: 38px;
+    max-width: 100%;
   }
 
   .lang-switcher-select {
-    font-size: 0.82rem;
+    font-size: 0.88rem;
   }
 }

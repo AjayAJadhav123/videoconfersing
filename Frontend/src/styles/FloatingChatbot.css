@@ -391,22 +391,60 @@
    MOBILE RESPONSIVE DESIGN
    =================================== */
 
+@media (max-width: 968px) {
+  .chatbot-launcher.chatbot-on-meeting {
+    top: calc(env(safe-area-inset-top, 0px) + 56px);
+    right: 10px;
+    bottom: auto;
+    width: 44px;
+    height: 44px;
+    z-index: 95;
+  }
+
+  .chatbot-launcher.chatbot-on-meeting svg {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+@media (max-width: 600px) {
+  .chatbot-launcher.chatbot-on-meeting {
+    top: calc(env(safe-area-inset-top, 0px) + 96px);
+    right: 10px;
+    bottom: auto;
+  }
+}
+
+@media (max-width: 968px) and (max-height: 500px) {
+  .chatbot-launcher.chatbot-on-meeting {
+    top: calc(env(safe-area-inset-top, 0px) + 56px);
+    right: 10px;
+    bottom: auto;
+    width: 44px;
+    height: 44px;
+  }
+}
+
 @media (max-width: 768px) {
   .chatbot-launcher {
-    bottom: 20px;
-    right: 20px;
-    width: 56px;
-    height: 56px;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    right: 16px;
+    width: 52px;
+    height: 52px;
   }
 
   .chatbot-container {
+    top: 0;
     bottom: 0;
     right: 0;
     left: 0;
     width: 100%;
     height: 100vh;
+    height: 100dvh;
     max-height: 100vh;
+    max-height: 100dvh;
     border-radius: 0;
+    z-index: 1100;
     animation: slideUpMobile 0.3s ease;
   }
 
@@ -424,20 +462,30 @@
   }
 
   .chatbot-header {
-    padding: 16px;
+    padding: max(14px, env(safe-area-inset-top)) 16px 14px;
+  }
+
+  .chatbot-action-btn {
+    width: 40px;
+    height: 40px;
   }
 
   .chatbot-messages {
-    padding: 16px;
+    padding: 14px 16px;
   }
 
   .chatbot-input-form {
-    padding: 12px 16px;
+    padding: 12px 14px;
     padding-bottom: max(12px, env(safe-area-inset-bottom));
   }
 
+  .chatbot-input {
+    font-size: 16px;
+    min-height: 44px;
+  }
+
   .chatbot-message {
-    max-width: 85%;
+    max-width: 88%;
   }
 }
 

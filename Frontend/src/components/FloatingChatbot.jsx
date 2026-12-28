@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
 import { API_ENDPOINTS } from '../environment';
@@ -7,6 +8,9 @@ import { translateErrorMessage } from '../utils/errorTranslator';
 import '../styles/FloatingChatbot.css';
 
 const FloatingChatbot = () => {
+  const location = useLocation();
+  const isMeetingPage = /^\/meeting\//.test(location.pathname);
+  const meetingModifier = isMeetingPage ? ' chatbot-on-meeting' : '';
   const { t, i18n } = useTranslation(['chatbot', 'errors']);
   const { token } = useAuth(); // Get authentication token
   const [isOpen, setIsOpen] = useState(false);
@@ -156,7 +160,7 @@ const FloatingChatbot = () => {
   if (!isOpen) {
     return (
       <button 
-        className="chatbot-launcher" 
+        className={`chatbot-launcher${meetingModifier}`}
         onClick={handleOpenChat}
         aria-label={t('chatbot:openAria')}
       >
@@ -184,7 +188,7 @@ const FloatingChatbot = () => {
     return (
       <>
         <button 
-          className="chatbot-launcher" 
+          className={`chatbot-launcher${meetingModifier}`}
           onClick={handleRestore}
           aria-label={t('chatbot:restoreAria')}
         >
@@ -214,7 +218,7 @@ const FloatingChatbot = () => {
   // Open state
   return (
     <>
-      <div className="chatbot-container">
+      <div className={`chatbot-container${meetingModifier}`}>
         <div className="chatbot-header">
           <div className="chatbot-header-info">
             <div className="chatbot-avatar">

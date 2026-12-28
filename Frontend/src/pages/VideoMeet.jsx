@@ -1527,7 +1527,7 @@ const VideoMeet = () => {
             📋 {t('meeting:copyLink')}
           </button>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+        <div className={styles.headerActions}>
           <LanguageSelector variant="dark" compact />
           <button className={styles.leaveBtn} onClick={leaveMeeting}>
             {t('meeting:leaveMeeting')}
@@ -1563,8 +1563,11 @@ const VideoMeet = () => {
         </div>
       )}
 
-      <div className={styles.videosContainer}>
-        <div className={styles.videoGrid}>
+      <div className={`${styles.videosContainer} ${showChat ? styles.videosWithChat : ''}`}>
+        <div
+          className={styles.videoGrid}
+          data-count={peers.length + 1}
+        >
           {/* User's own video */}
           <div className={styles.videoWrapper}>
             {/* CRITICAL FIX: Always render the video element, never replace it with placeholder */}
