@@ -15,6 +15,7 @@ export const API_ENDPOINTS = {
   CREATE_MEETING: `${API_BASE_URL}/meetings/create`,
   VALIDATE_MEETING_ACCESS: `${API_BASE_URL}/meetings/validate-access`,
   GET_MEETING_INFO: `${API_BASE_URL}/meetings/info`,
+  GET_ICE_SERVERS: `${API_BASE_URL}/meetings/ice-servers`,
   END_MEETING: `${API_BASE_URL}/meetings/end`,
   
   // Chatbot endpoints

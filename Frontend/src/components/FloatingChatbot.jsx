@@ -1,16 +1,21 @@
 import { useState, useRef, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
 import { API_ENDPOINTS } from '../environment';
+import { SUPPORTED_LANGUAGES, normalizeLanguageCode } from '../i18n';
+import { translateErrorMessage } from '../utils/errorTranslator';
 import '../styles/FloatingChatbot.css';
 
 const FloatingChatbot = () => {
+  const { t, i18n } = useTranslation(['chatbot', 'errors']);
   const { token } = useAuth(); // Get authentication token
   const [isOpen, setIsOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
   const [messages, setMessages] = useState([
     {
       role: 'assistant',
-      content: 'Hi! I\'m Apna AI Assistant. How can I help you today?',
+      isGreeting: true,
+      content: '',
       timestamp: new Date().toISOString()
     }
   ]);
@@ -18,6 +23,11 @@ const FloatingChatbot = () => {
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
+
+  const activeLanguageCode = normalizeLanguageCode(i18n.resolvedLanguage || i18n.language);
+  const activeLocale = (
+    SUPPORTED_LANGUAGES.find((l) => l.code === activeLanguageCode)?.locale || 'en-US'
+  );
 
   // Scroll to bottom when new messages arrive
   useEffect(() => {
@@ -53,7 +63,7 @@ const FloatingChatbot = () => {
 
   const sendMessageToBackend = async (userMessage) => {
     if (!token) {
-      return 'Please login to use the AI assistant.';
+      return t('chatbot:errors.loginRequired');
     }
 
     try {
@@ -64,39 +74,42 @@ const FloatingChatbot = () => {
           'Authorization': `Bearer ${token}`
         },
         body: JSON.stringify({
-          message: userMessage
+          message: userMessage,
+          language: activeLanguageCode
         })
       });
 
       const data = await response.json();
 
       if (!response.ok) {
-        // Handle specific error messages from backend
         if (response.status === 401) {
-          return 'Session expired. Please login again.';
+          return t('chatbot:errors.sessionExpired');
         }
         if (response.status === 429) {
-          return 'Too many requests. Please wait a moment before trying again.';
+          return t('chatbot:errors.rateLimited');
         }
         if (response.status === 503) {
-          return 'AI service is temporarily unavailable. Please try again later.';
+          return t('chatbot:errors.serviceUnavailable');
         }
-        return data.message || 'Sorry, I encountered an error. Please try again.';
+        if (response.status === 504) {
+          return t('errors:aiTimeout');
+        }
+        return translateErrorMessage(data?.message, t, 'chatbot:errors.generic');
       }
 
       if (data.success && data.message) {
         return data.message;
       } else {
-        return 'Sorry, I received an invalid response. Please try again.';
+        return t('chatbot:errors.invalidResponse');
       }
     } catch (error) {
       console.error('Chatbot API Error:', error);
       
       if (error.name === 'TypeError' && error.message === 'Failed to fetch') {
-        return 'Unable to connect to server. Please check your connection and try again.';
+        return t('chatbot:errors.networkOffline');
       }
       
-      return 'Sorry, I encountered a network error. Please try again.';
+      return t('chatbot:errors.networkError');
     }
   };
 
@@ -133,7 +146,7 @@ const FloatingChatbot = () => {
 
   const formatTime = (timestamp) => {
     const date = new Date(timestamp);
-    return date.toLocaleTimeString('en-US', { 
+    return date.toLocaleTimeString(activeLocale, { 
       hour: '2-digit', 
       minute: '2-digit' 
     });
@@ -145,7 +158,7 @@ const FloatingChatbot = () => {
       <button 
         className="chatbot-launcher" 
         onClick={handleOpenChat}
-        aria-label="Open AI Assistant"
+        aria-label={t('chatbot:openAria')}
       >
         <svg 
           width="28" 
@@ -173,7 +186,7 @@ const FloatingChatbot = () => {
         <button 
           className="chatbot-launcher" 
           onClick={handleRestore}
-          aria-label="Restore AI Assistant"
+          aria-label={t('chatbot:restoreAria')}
         >
           <svg 
             width="28" 
@@ -218,16 +231,16 @@ const FloatingChatbot = () => {
               </svg>
             </div>
             <div className="chatbot-header-text">
-              <h3>Apna AI Assistant</h3>
-              <p>Online</p>
+              <h3>{t('chatbot:assistantName')}</h3>
+              <p>{t('chatbot:online')}</p>
             </div>
           </div>
           <div className="chatbot-header-actions">
             <button 
               className="chatbot-action-btn"
               onClick={handleMinimize}
-              aria-label="Minimize"
-              title="Minimize"
+              aria-label={t('chatbot:minimize')}
+              title={t('chatbot:minimize')}
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <line x1="5" y1="12" x2="19" y2="12" />
@@ -236,8 +249,8 @@ const FloatingChatbot = () => {
             <button 
               className="chatbot-action-btn"
               onClick={handleClose}
-              aria-label="Close"
-              title="Close"
+              aria-label={t('chatbot:close')}
+              title={t('chatbot:close')}
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <line x1="18" y1="6" x2="6" y2="18" />
@@ -254,7 +267,7 @@ const FloatingChatbot = () => {
               className={`chatbot-message ${msg.role === 'user' ? 'chatbot-message-user' : 'chatbot-message-assistant'}`}
             >
               <div className="chatbot-message-content">
-                {msg.content}
+                {msg.isGreeting ? t('chatbot:greeting') : msg.content}
               </div>
               <div className="chatbot-message-time">
                 {formatTime(msg.timestamp)}
@@ -282,7 +295,7 @@ const FloatingChatbot = () => {
             ref={inputRef}
             type="text"
             className="chatbot-input"
-            placeholder="Type your message..."
+            placeholder={t('chatbot:placeholder')}
             value={inputMessage}
             onChange={(e) => setInputMessage(e.target.value)}
             disabled={isLoading}
@@ -292,7 +305,7 @@ const FloatingChatbot = () => {
             type="submit" 
             className="chatbot-send-btn"
             disabled={!inputMessage.trim() || isLoading}
-            aria-label="Send message"
+            aria-label={t('chatbot:sendAria')}
           >
             <svg 
               width="20" 

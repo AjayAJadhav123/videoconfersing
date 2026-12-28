@@ -1,0 +1,73 @@
+.lang-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.lang-switcher-dark {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.lang-switcher-dark:hover,
+.lang-switcher-dark:focus-within {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(167, 139, 250, 0.7);
+}
+
+.lang-switcher-light {
+  background: rgba(102, 126, 234, 0.08);
+  border: 1px solid rgba(102, 126, 234, 0.28);
+  color: #1f2937;
+}
+
+.lang-switcher-light:hover,
+.lang-switcher-light:focus-within {
+  background: rgba(102, 126, 234, 0.14);
+  border-color: #667eea;
+}
+
+.lang-switcher-compact {
+  padding: 4px 8px;
+}
+
+.lang-switcher-icon {
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.lang-switcher-select {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  padding-right: 4px;
+}
+
+.lang-switcher-dark .lang-switcher-select option {
+  background: #1a1f2e;
+  color: #ffffff;
+}
+
+.lang-switcher-light .lang-switcher-select option {
+  background: #ffffff;
+  color: #1f2937;
+}
+
+@media (max-width: 600px) {
+  .lang-switcher {
+    padding: 4px 8px;
+  }
+
+  .lang-switcher-select {
+    font-size: 0.82rem;
+  }
+}

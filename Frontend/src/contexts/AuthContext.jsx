@@ -1,6 +1,8 @@
 import { createContext, useState, useContext, useEffect } from 'react';
 import axios from 'axios';
+import i18n from '../i18n';
 import { API_ENDPOINTS } from '../environment';
+import { translateAxiosOrHttpError } from '../utils/errorTranslator';
 
 const AuthContext = createContext(null);
 
@@ -61,7 +63,7 @@ export const AuthProvider = ({ children }) => {
         return { success: true };
       }
     } catch (err) {
-      const errorMessage = err.response?.data?.message || 'Login failed. Please try again.';
+      const errorMessage = translateAxiosOrHttpError(err, i18n.t, 'errors:loginFailed');
       setError(errorMessage);
       return { success: false, error: errorMessage };
     } finally {
@@ -81,10 +83,10 @@ export const AuthProvider = ({ children }) => {
       });
 
       if (response.status === 201) {
-        return { success: true, message: 'Registration successful! Please login.' };
+        return { success: true, message: i18n.t('auth:registerSuccessPrompt') };
       }
     } catch (err) {
-      const errorMessage = err.response?.data?.message || 'Registration failed. Please try again.';
+      const errorMessage = translateAxiosOrHttpError(err, i18n.t, 'errors:registerFailed');
       setError(errorMessage);
       return { success: false, error: errorMessage };
     } finally {
@@ -120,7 +122,7 @@ export const AuthProvider = ({ children }) => {
   const createMeeting = async (isPrivate = false, password = null) => {
     try {
       if (!token) {
-        return { success: false, error: 'Not authenticated' };
+        return { success: false, error: i18n.t('errors:notAuthenticated') };
       }
 
       const response = await axios.post(
@@ -140,7 +142,7 @@ export const AuthProvider = ({ children }) => {
         };
       }
     } catch (err) {
-      const errorMessage = err.response?.data?.message || 'Failed to create meeting';
+      const errorMessage = translateAxiosOrHttpError(err, i18n.t, 'home:errors.createFailed');
       return { success: false, error: errorMessage };
     }
   };
@@ -148,7 +150,7 @@ export const AuthProvider = ({ children }) => {
   const validateMeetingAccess = async (meetingCode, password = null) => {
     try {
       if (!token) {
-        return { success: false, error: 'Not authenticated' };
+        return { success: false, error: i18n.t('errors:notAuthenticated') };
       }
 
       const response = await axios.post(
@@ -168,7 +170,7 @@ export const AuthProvider = ({ children }) => {
         };
       }
     } catch (err) {
-      const errorMessage = err.response?.data?.message || 'Access validation failed';
+      const errorMessage = translateAxiosOrHttpError(err, i18n.t, 'errors:accessValidationFailed');
       const requiresPassword = err.response?.data?.requiresPassword || false;
       return { 
         success: false, 
@@ -181,7 +183,7 @@ export const AuthProvider = ({ children }) => {
   const getMeetingInfo = async (meetingCode) => {
     try {
       if (!token) {
-        return { success: false, error: 'Not authenticated' };
+        return { success: false, error: i18n.t('errors:notAuthenticated') };
       }
 
       const response = await axios.get(
@@ -200,7 +202,7 @@ export const AuthProvider = ({ children }) => {
         };
       }
     } catch (err) {
-      const errorMessage = err.response?.data?.message || 'Failed to get meeting info';
+      const errorMessage = translateAxiosOrHttpError(err, i18n.t, 'errors:getMeetingInfoFailed');
       return { success: false, error: errorMessage };
     }
   };

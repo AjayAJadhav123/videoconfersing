@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
+import { SUPPORTED_LANGUAGES, normalizeLanguageCode } from '../i18n';
 import '../styles/Navbar.css';
 
 // SVG Icons (simple, clean design - no Lucide dependency)
@@ -53,27 +55,92 @@ const Icons = {
 
 const Navbar = () => {
   const navigate = useNavigate();
+  const { t, i18n } = useTranslation('common');
   const { isAuthenticated, user, logout, createMeeting } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isMobileMenuClosing, setIsMobileMenuClosing] = useState(false);
   const [openDropdown, setOpenDropdown] = useState(null);
-  const [selectedLanguage, setSelectedLanguage] = useState('English');
+  const [closingDropdown, setClosingDropdown] = useState(null);
+  const [isScrolled, setIsScrolled] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
   const dropdownRef = useRef(null);
+  const dropdownCloseTimerRef = useRef(null);
+  const mobileCloseTimerRef = useRef(null);
 
-  const languages = [
-    { code: 'en', name: 'English' },
-    { code: 'hi', name: 'Hindi' },
-    { code: 'es', name: 'Spanish' },
-    { code: 'fr', name: 'French' },
-    { code: 'de', name: 'German' },
-    { code: 'zh', name: 'Chinese' },
-  ];
+  const activeLanguageCode = normalizeLanguageCode(i18n.resolvedLanguage || i18n.language);
+  const activeLanguageObj = SUPPORTED_LANGUAGES.find((l) => l.code === activeLanguageCode) || SUPPORTED_LANGUAGES[0];
 
-  // Close mobile menu when clicking outside
+  // Track sticky scroll state without re-rendering on every pixel
+  useEffect(() => {
+    const handleScroll = () => {
+      const scrolled = window.scrollY > 16;
+      setIsScrolled((prev) => (prev !== scrolled ? scrolled : prev));
+    };
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  // Cleanup pending exit timers on unmount
+  useEffect(() => {
+    return () => {
+      if (dropdownCloseTimerRef.current) clearTimeout(dropdownCloseTimerRef.current);
+      if (mobileCloseTimerRef.current) clearTimeout(mobileCloseTimerRef.current);
+    };
+  }, []);
+
+  const showDropdown = (name) => {
+    if (dropdownCloseTimerRef.current) {
+      clearTimeout(dropdownCloseTimerRef.current);
+      dropdownCloseTimerRef.current = null;
+    }
+    setClosingDropdown(null);
+    setOpenDropdown(name);
+  };
+
+  const hideDropdown = (name) => {
+    setOpenDropdown((current) => {
+      if (name && current !== name) return current;
+      if (!current) return null;
+      setClosingDropdown(current);
+      if (dropdownCloseTimerRef.current) clearTimeout(dropdownCloseTimerRef.current);
+      dropdownCloseTimerRef.current = setTimeout(() => {
+        setClosingDropdown(null);
+        dropdownCloseTimerRef.current = null;
+      }, 170);
+      return null;
+    });
+  };
+
+  const closeMobileMenuSmooth = () => {
+    if (!isMobileMenuOpen) return;
+    setIsMobileMenuClosing(true);
+    if (mobileCloseTimerRef.current) clearTimeout(mobileCloseTimerRef.current);
+    mobileCloseTimerRef.current = setTimeout(() => {
+      setIsMobileMenuOpen(false);
+      setIsMobileMenuClosing(false);
+      mobileCloseTimerRef.current = null;
+    }, 200);
+  };
+
+  const toggleMobileMenu = () => {
+    if (isMobileMenuOpen && !isMobileMenuClosing) {
+      closeMobileMenuSmooth();
+    } else {
+      if (mobileCloseTimerRef.current) {
+        clearTimeout(mobileCloseTimerRef.current);
+        mobileCloseTimerRef.current = null;
+      }
+      setIsMobileMenuClosing(false);
+      setIsMobileMenuOpen(true);
+    }
+  };
+
+  // Close dropdown when clicking outside
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-        setOpenDropdown(null);
+        hideDropdown();
       }
     };
 
@@ -101,12 +168,16 @@ const Navbar = () => {
 
 
   const toggleDropdown = (dropdown) => {
-    setOpenDropdown(openDropdown === dropdown ? null : dropdown);
+    if (openDropdown === dropdown) {
+      hideDropdown(dropdown);
+    } else {
+      showDropdown(dropdown);
+    }
   };
 
   const closeDropdown = () => {
-    setOpenDropdown(null);
-    setIsMobileMenuOpen(false);
+    hideDropdown();
+    closeMobileMenuSmooth();
   };
 
   const handleNavClick = (path) => {
@@ -114,37 +185,41 @@ const Navbar = () => {
     closeDropdown();
   };
 
-  const handleLanguageChange = (languageName) => {
-    setSelectedLanguage(languageName);
-    setOpenDropdown(null);
+  const handleLanguageChange = (languageCode) => {
+    const nextCode = normalizeLanguageCode(languageCode);
+    i18n.changeLanguage(nextCode);
+    hideDropdown();
   };
 
   // Dropdown data
   const dropdowns = {
     products: [
-      { label: 'Video Meetings', href: '/home' },
-      { label: 'Screen Sharing', href: '/home' },
-      { label: 'Live Chat', href: '/home' },
-      { label: 'Meeting History', href: '/history' },
+      { label: t('nav.items.videoMeetings'), href: '/home' },
+      { label: t('nav.items.screenSharing'), href: '/home' },
+      { label: t('nav.items.liveChat'), href: '/home' },
+      { label: t('nav.items.meetingHistory'), href: '/history' },
     ],
     ai: [
-      { label: 'AI Live Transcription', href: '/home' },
-      { label: 'AI Chatbot', href: '/home' },
+      { label: t('nav.items.aiTranscription'), href: '/home' },
+      { label: t('nav.items.aiChatbot'), href: '/home' },
     ],
     solutions: [
-      { label: 'Personal Meetings', href: '/home' },
-      { label: 'Team Meetings', href: '/home' },
-      { label: 'Online Collaboration', href: '/home' },
+      { label: t('nav.items.personalMeetings'), href: '/home' },
+      { label: t('nav.items.teamMeetings'), href: '/home' },
+      { label: t('nav.items.onlineCollaboration'), href: '/home' },
     ],
     meet: [
-      { label: 'Join Meeting', href: '/home' },
-      { label: 'Join as Guest', href: '/meeting/guest' },
-      ...(isAuthenticated ? [{ label: 'Create Meeting', action: handleCreateMeeting }] : []),
+      { label: t('nav.items.joinMeeting'), href: '/home' },
+      { label: t('nav.items.joinAsGuest'), href: '/meeting/guest' },
+      ...(isAuthenticated ? [{ label: t('nav.items.createMeeting'), action: handleCreateMeeting }] : []),
     ],
   };
 
+  const isDropdownVisible = (name) => openDropdown === name || closingDropdown === name;
+  const dropdownMotionClass = (name) => (closingDropdown === name && openDropdown !== name ? 'is-closing' : 'is-open');
+
   return (
-    <nav className="navbar" ref={dropdownRef}>
+    <nav className={`navbar ${isScrolled ? 'is-scrolled' : ''}`} ref={dropdownRef}>
       <div className="navbar-container">
         {/* Logo and Brand */}
         <div
@@ -157,35 +232,35 @@ const Navbar = () => {
           {!logoFailed ? (
             <img
               src="/apna-logo.svg"
-              alt="Apna Video Call"
+              alt={t('appName')}
               className="navbar-logo"
               onError={() => setLogoFailed(true)}
             />
           ) : (
-            <span className="navbar-logo-fallback" aria-hidden="true">AV</span>
+            <span className="navbar-logo-fallback" aria-hidden="true">{t('logoFallback')}</span>
           )}
-          <span className="navbar-brand-text">Apna Video Call</span>
+          <span className="navbar-brand-text">{t('appName')}</span>
         </div>
 
         {/* Desktop Navigation */}
         <div className="navbar-menu-desktop">
           {/* Products Dropdown */}
           <div
-            className="navbar-dropdown"
-            onMouseEnter={() => setOpenDropdown('products')}
-            onMouseLeave={() => setOpenDropdown(null)}
+            className={`navbar-dropdown ${openDropdown === 'products' ? 'is-active' : ''}`}
+            onMouseEnter={() => showDropdown('products')}
+            onMouseLeave={() => hideDropdown('products')}
           >
             <button
               type="button"
-              className="navbar-link"
+              className={`navbar-link ${openDropdown === 'products' ? 'is-active' : ''}`}
               aria-expanded={openDropdown === 'products'}
               onClick={() => toggleDropdown('products')}
             >
-              Products
+              {t('nav.products')}
               <Icons.ChevronDown className="dropdown-icon" />
             </button>
-            {openDropdown === 'products' && (
-              <div className="dropdown-menu">
+            {isDropdownVisible('products') && (
+              <div className={`dropdown-menu ${dropdownMotionClass('products')}`}>
                 {dropdowns.products.map((item, index) => (
                   <button
                     type="button"
@@ -205,21 +280,21 @@ const Navbar = () => {
 
           {/* AI Dropdown */}
           <div
-            className="navbar-dropdown"
-            onMouseEnter={() => setOpenDropdown('ai')}
-            onMouseLeave={() => setOpenDropdown(null)}
+            className={`navbar-dropdown ${openDropdown === 'ai' ? 'is-active' : ''}`}
+            onMouseEnter={() => showDropdown('ai')}
+            onMouseLeave={() => hideDropdown('ai')}
           >
             <button
               type="button"
-              className="navbar-link"
+              className={`navbar-link ${openDropdown === 'ai' ? 'is-active' : ''}`}
               aria-expanded={openDropdown === 'ai'}
               onClick={() => toggleDropdown('ai')}
             >
-              AI
+              {t('nav.ai')}
               <Icons.ChevronDown className="dropdown-icon" />
             </button>
-            {openDropdown === 'ai' && (
-              <div className="dropdown-menu">
+            {isDropdownVisible('ai') && (
+              <div className={`dropdown-menu ${dropdownMotionClass('ai')}`}>
                 {dropdowns.ai.map((item, index) => (
                   <button
                     type="button"
@@ -239,21 +314,21 @@ const Navbar = () => {
 
           {/* Solutions Dropdown */}
           <div
-            className="navbar-dropdown"
-            onMouseEnter={() => setOpenDropdown('solutions')}
-            onMouseLeave={() => setOpenDropdown(null)}
+            className={`navbar-dropdown ${openDropdown === 'solutions' ? 'is-active' : ''}`}
+            onMouseEnter={() => showDropdown('solutions')}
+            onMouseLeave={() => hideDropdown('solutions')}
           >
             <button
               type="button"
-              className="navbar-link"
+              className={`navbar-link ${openDropdown === 'solutions' ? 'is-active' : ''}`}
               aria-expanded={openDropdown === 'solutions'}
               onClick={() => toggleDropdown('solutions')}
             >
-              Solutions
+              {t('nav.solutions')}
               <Icons.ChevronDown className="dropdown-icon" />
             </button>
-            {openDropdown === 'solutions' && (
-              <div className="dropdown-menu">
+            {isDropdownVisible('solutions') && (
+              <div className={`dropdown-menu ${dropdownMotionClass('solutions')}`}>
                 {dropdowns.solutions.map((item, index) => (
                   <button
                     type="button"
@@ -277,21 +352,21 @@ const Navbar = () => {
           <div className="navbar-menu-desktop">
             {/* Meet Dropdown */}
             <div
-              className="navbar-dropdown"
-              onMouseEnter={() => setOpenDropdown('meet')}
-              onMouseLeave={() => setOpenDropdown(null)}
+              className={`navbar-dropdown ${openDropdown === 'meet' ? 'is-active' : ''}`}
+              onMouseEnter={() => showDropdown('meet')}
+              onMouseLeave={() => hideDropdown('meet')}
             >
               <button
                 type="button"
-                className="navbar-link"
+                className={`navbar-link ${openDropdown === 'meet' ? 'is-active' : ''}`}
                 aria-expanded={openDropdown === 'meet'}
                 onClick={() => toggleDropdown('meet')}
               >
-                Meet
+                {t('nav.meet')}
                 <Icons.ChevronDown className="dropdown-icon" />
               </button>
-              {openDropdown === 'meet' && (
-                <div className="dropdown-menu dropdown-menu-right">
+              {isDropdownVisible('meet') && (
+                <div className={`dropdown-menu dropdown-menu-right ${dropdownMotionClass('meet')}`}>
                   {dropdowns.meet.map((item, index) => (
                     <button
                       type="button"
@@ -316,39 +391,40 @@ const Navbar = () => {
 
             {/* Support (using FloatingChatbot) */}
             <button type="button" className="navbar-link" onClick={() => handleNavClick('/home')}>
-              Support
+              {t('nav.support')}
             </button>
 
             {/* Language Selector */}
             <div
-              className="navbar-dropdown"
-              onMouseEnter={() => setOpenDropdown('language')}
-              onMouseLeave={() => setOpenDropdown(null)}
+              className={`navbar-dropdown ${openDropdown === 'language' ? 'is-active' : ''}`}
+              onMouseEnter={() => showDropdown('language')}
+              onMouseLeave={() => hideDropdown('language')}
             >
               <button
                 type="button"
-                className="navbar-link navbar-language-btn"
+                className={`navbar-link navbar-language-btn ${openDropdown === 'language' ? 'is-active' : ''}`}
                 aria-expanded={openDropdown === 'language'}
+                aria-label={t('selectLanguage')}
                 onClick={() => toggleDropdown('language')}
               >
                 <Icons.Globe className="language-globe-icon" />
-                {selectedLanguage}
+                {activeLanguageObj.nativeLabel}
                 <Icons.ChevronDown className="dropdown-icon" />
               </button>
-              {openDropdown === 'language' && (
-                <div className="dropdown-menu dropdown-menu-right">
-                  {languages.map((lang, index) => (
+              {isDropdownVisible('language') && (
+                <div className={`dropdown-menu dropdown-menu-right ${dropdownMotionClass('language')}`}>
+                  {SUPPORTED_LANGUAGES.map((lang) => (
                     <button
                       type="button"
-                      key={index}
-                      className={`dropdown-item ${selectedLanguage === lang.name ? 'selected' : ''}`}
+                      key={lang.code}
+                      className={`dropdown-item ${activeLanguageCode === lang.code ? 'selected' : ''}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleLanguageChange(lang.name);
+                        handleLanguageChange(lang.code);
                       }}
                     >
-                      {lang.name}
-                      {selectedLanguage === lang.name && (
+                      {lang.nativeLabel}
+                      {activeLanguageCode === lang.code && (
                         <span className="language-checkmark">✓</span>
                       )}
                     </button>
@@ -362,21 +438,21 @@ const Navbar = () => {
           <div className="navbar-auth">
             {isAuthenticated ? (
               <>
-                <span className="navbar-username">Hi, {user?.username}</span>
+                <span className="navbar-username">{t('nav.hiUser', { username: user?.username })}</span>
                 <button className="navbar-btn navbar-btn-secondary" onClick={handleLogout}>
-                  Sign Out
+                  {t('nav.signOut')}
                 </button>
               </>
             ) : (
               <>
                 <button className="navbar-btn navbar-btn-secondary" onClick={() => navigate('/auth')}>
-                  Sign In
+                  {t('nav.signIn')}
                 </button>
                 <button
                   className="navbar-btn navbar-btn-primary"
                   onClick={() => navigate('/auth')}
                 >
-                  Sign Up Free
+                  {t('nav.signUpFree')}
                 </button>
               </>
             )}
@@ -386,9 +462,11 @@ const Navbar = () => {
         {/* Mobile Menu Toggle */}
         <button
           className="navbar-mobile-toggle"
-          onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+          aria-label={t('nav.toggleMenu')}
+          aria-expanded={isMobileMenuOpen && !isMobileMenuClosing}
+          onClick={toggleMobileMenu}
         >
-          {isMobileMenuOpen ? (
+          {isMobileMenuOpen && !isMobileMenuClosing ? (
             <Icons.Close className="toggle-icon" />
           ) : (
             <Icons.Menu className="toggle-icon" />
@@ -398,14 +476,14 @@ const Navbar = () => {
 
       {/* Mobile Navigation Menu */}
       {isMobileMenuOpen && (
-        <div className="navbar-menu-mobile">
+        <div className={`navbar-menu-mobile ${isMobileMenuClosing ? 'is-closing' : 'is-open'}`}>
           {/* Mobile Products Dropdown */}
           <div className="mobile-dropdown">
             <button
               className="mobile-dropdown-toggle"
               onClick={() => toggleDropdown('products')}
             >
-              Products
+              {t('nav.products')}
               <Icons.ChevronDown
                 className={`dropdown-icon ${openDropdown === 'products' ? 'open' : ''}`}
               />
@@ -431,7 +509,7 @@ const Navbar = () => {
               className="mobile-dropdown-toggle"
               onClick={() => toggleDropdown('ai')}
             >
-              AI
+              {t('nav.ai')}
               <Icons.ChevronDown
                 className={`dropdown-icon ${openDropdown === 'ai' ? 'open' : ''}`}
               />
@@ -457,7 +535,7 @@ const Navbar = () => {
               className="mobile-dropdown-toggle"
               onClick={() => toggleDropdown('solutions')}
             >
-              Solutions
+              {t('nav.solutions')}
               <Icons.ChevronDown
                 className={`dropdown-icon ${openDropdown === 'solutions' ? 'open' : ''}`}
               />
@@ -483,7 +561,7 @@ const Navbar = () => {
               className="mobile-dropdown-toggle"
               onClick={() => toggleDropdown('meet')}
             >
-              Meet
+              {t('nav.meet')}
               <Icons.ChevronDown
                 className={`dropdown-icon ${openDropdown === 'meet' ? 'open' : ''}`}
               />
@@ -511,31 +589,32 @@ const Navbar = () => {
 
           {/* Mobile Support */}
           <button className="mobile-dropdown-toggle" onClick={() => handleNavClick('/home')}>
-            Support
+            {t('nav.support')}
           </button>
 
           {/* Mobile Language Selector */}
           <div className="mobile-dropdown">
             <button
               className="mobile-dropdown-toggle"
+              aria-label={t('selectLanguage')}
               onClick={() => toggleDropdown('language')}
             >
               <Icons.Globe className="language-globe-icon" />
-              {selectedLanguage}
+              {activeLanguageObj.nativeLabel}
               <Icons.ChevronDown
                 className={`dropdown-icon ${openDropdown === 'language' ? 'open' : ''}`}
               />
             </button>
             {openDropdown === 'language' && (
               <div className="mobile-dropdown-menu">
-                {languages.map((lang, index) => (
+                {SUPPORTED_LANGUAGES.map((lang) => (
                   <button
-                    key={index}
-                    className={`mobile-dropdown-item ${selectedLanguage === lang.name ? 'selected' : ''}`}
-                    onClick={() => handleLanguageChange(lang.name)}
+                    key={lang.code}
+                    className={`mobile-dropdown-item ${activeLanguageCode === lang.code ? 'selected' : ''}`}
+                    onClick={() => handleLanguageChange(lang.code)}
                   >
-                    {lang.name}
-                    {selectedLanguage === lang.name && (
+                    {lang.nativeLabel}
+                    {activeLanguageCode === lang.code && (
                       <span className="language-checkmark">✓</span>
                     )}
                   </button>
@@ -548,9 +627,9 @@ const Navbar = () => {
           <div className="mobile-auth-buttons">
             {isAuthenticated ? (
               <>
-                <div className="mobile-username">Logged in as: {user?.username}</div>
+                <div className="mobile-username">{t('nav.loggedInAs', { username: user?.username })}</div>
                 <button className="navbar-btn navbar-btn-secondary" onClick={handleLogout}>
-                  Sign Out
+                  {t('nav.signOut')}
                 </button>
               </>
             ) : (
@@ -559,13 +638,13 @@ const Navbar = () => {
                   className="navbar-btn navbar-btn-secondary"
                   onClick={() => handleNavClick('/auth')}
                 >
-                  Sign In
+                  {t('nav.signIn')}
                 </button>
                 <button
                   className="navbar-btn navbar-btn-primary"
                   onClick={() => handleNavClick('/auth')}
                 >
-                  Sign Up Free
+                  {t('nav.signUpFree')}
                 </button>
               </>
             )}

@@ -4,7 +4,8 @@ import { Meeting } from "../models/meeting.model.js";
 import { 
     validateChatMessage, 
     validateJoinCallPayload, 
-    validateSignalPayload 
+    validateSignalPayload,
+    sanitizeString
 } from "../middleware/validation.middleware.js";
 
 const JWT_SECRET = process.env.JWT_SECRET || "your-secret-key-change-in-production";
@@ -353,7 +354,7 @@ export const connectToSocket = (server) => {
         });
 
         // Chat Message - Protected event (requires authentication and input sanitization)
-        socket.on("chat-message", (data, sender) => {
+        socket.on("chat-message", (data, _clientSender) => {
             // Check rate limit
             const rateCheck = checkRateLimit(socket.id, 'chat-message');
             if (!rateCheck.allowed) {
@@ -371,8 +372,11 @@ export const connectToSocket = (server) => {
                 return;
             }
 
+            // Enforce authenticated server-side identity to prevent sender spoofing
+            const authenticatedSender = socket.username || socket.name || "User";
+
             // Validate and sanitize chat message
-            const validation = validateChatMessage(data, sender);
+            const validation = validateChatMessage(data, authenticatedSender);
             if (!validation.isValid) {
                 console.warn('Invalid chat message:', validation.errors);
                 socket.emit("error", { 
@@ -487,9 +491,9 @@ export const connectToSocket = (server) => {
                 totalConnections: connections[meetingCode]?.length || 0
             });
 
-            // SECURITY: Verify meeting exists
-            if (!connections[meetingCode]) {
-                console.warn(`Meeting ${meetingCode} not found in connections`);
+            // SECURITY: Verify meeting code and existence
+            if (typeof meetingCode !== "string" || !Object.prototype.hasOwnProperty.call(connections, meetingCode)) {
+                console.warn(`Meeting ${String(meetingCode)} not found in connections`);
                 socket.emit("error", { message: "Meeting not found. Please join the meeting first." });
                 return;
             }
@@ -520,9 +524,9 @@ export const connectToSocket = (server) => {
                 return;
             }
 
-            // SECURITY: Verify meeting exists
-            if (!connections[meetingCode]) {
-                console.warn(`Meeting ${meetingCode} not found for transcript segment from ${socket.id}`);
+            // SECURITY: Verify meeting code and existence
+            if (typeof meetingCode !== "string" || !Object.prototype.hasOwnProperty.call(connections, meetingCode)) {
+                console.warn(`Meeting ${String(meetingCode)} not found for transcript segment from ${socket.id}`);
                 socket.emit("error", { message: "Meeting not found. Please join the meeting first." });
                 return;
             }
@@ -534,22 +538,43 @@ export const connectToSocket = (server) => {
                 return;
             }
 
-            // Validate segment data
-            if (!segment || !segment.speaker || !segment.text) {
+            // Validate and sanitize segment payload strictly
+            if (
+                !segment ||
+                typeof segment !== "object" ||
+                typeof segment.text !== "string" ||
+                segment.text.trim().length === 0 ||
+                segment.text.length > 5000 ||
+                (segment.speaker !== undefined && typeof segment.speaker !== "string")
+            ) {
                 socket.emit("error", { message: "Invalid transcript segment" });
                 return;
             }
 
-            console.log(`📝 Transcript segment in ${meetingCode}: ${segment.speaker} - "${segment.text.substring(0, 50)}..."`);
+            const safeSpeaker = sanitizeString(socket.username || socket.name || "Participant");
+            const safeText = sanitizeString(segment.text);
+            if (!safeText) {
+                socket.emit("error", { message: "Invalid transcript segment" });
+                return;
+            }
+
+            const safeSegment = {
+                speaker: safeSpeaker,
+                speakerId: socket.id,
+                text: safeText,
+                timestamp: typeof segment.timestamp === "string" ? segment.timestamp : new Date().toISOString(),
+                ...(typeof segment.confidence === "number" && Number.isFinite(segment.confidence)
+                    ? { confidence: segment.confidence }
+                    : {})
+            };
+
+            console.log(`📝 Transcript segment in ${meetingCode}: ${safeSpeaker} - "${safeText.substring(0, 50)}..."`);
             
             // Broadcast to all participants in the meeting
             connections[meetingCode].forEach((participantId) => {
                 io.to(participantId).emit("transcript-segment", {
                     meetingCode,
-                    segment: {
-                        ...segment,
-                        timestamp: segment.timestamp || new Date().toISOString()
-                    }
+                    segment: safeSegment
                 });
             });
         });
@@ -561,8 +586,8 @@ export const connectToSocket = (server) => {
                 return;
             }
 
-            // SECURITY: Verify meeting exists
-            if (!connections[meetingCode]) {
+            // SECURITY: Verify meeting code and existence
+            if (typeof meetingCode !== "string" || !Object.prototype.hasOwnProperty.call(connections, meetingCode)) {
                 console.warn(`Meeting ${meetingCode} not found for transcript stop from ${socket.id}`);
                 socket.emit("error", { message: "Meeting not found. Please join the meeting first." });
                 return;

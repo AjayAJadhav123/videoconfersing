@@ -5,7 +5,31 @@
   margin-top: 80px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  animation: slideUp 0.8s ease-out;
+}
+
+.footer-reveal .footer-left-section,
+.footer-reveal .footer-links-section,
+.footer-reveal .footer-bottom {
+  opacity: 0;
+  transform: translateY(20px);
+  transition:
+    opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.footer-reveal .footer-links-section {
+  transition-delay: 0.1s;
+}
+
+.footer-reveal .footer-bottom {
+  transition-delay: 0.18s;
+}
+
+.footer-reveal.is-visible .footer-left-section,
+.footer-reveal.is-visible .footer-links-section,
+.footer-reveal.is-visible .footer-bottom {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 /* Main Footer Content */
@@ -28,7 +52,6 @@
   display: flex;
   flex-direction: column;
   gap: 40px;
-  animation: slideInLeft 0.8s ease-out 0.1s both;
 }
 
 .footer-brand {
@@ -236,14 +259,12 @@
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 40px;
-  animation: slideInRight 0.8s ease-out 0.1s both;
 }
 
 .footer-column {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  animation: slideUp 0.6s ease-out;
 }
 
 .footer-column-title {
@@ -302,7 +323,6 @@
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   padding: 25px 0;
   backdrop-filter: blur(10px);
-  animation: slideUp 0.6s ease-out 0.2s both;
 }
 
 .footer-bottom-container {
@@ -854,6 +874,22 @@
 
   .bottom-link {
     font-size: 0.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .footer-reveal .footer-left-section,
+  .footer-reveal .footer-links-section,
+  .footer-reveal .footer-bottom {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .footer *,
+  .footer *::after {
+    animation: none !important;
+    transition: none !important;
   }
 }
 
@@ -1676,5 +1712,21 @@
 
   .bottom-link {
     font-size: 0.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .footer-reveal .footer-left-section,
+  .footer-reveal .footer-links-section,
+  .footer-reveal .footer-bottom {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .footer *,
+  .footer *::after {
+    animation: none !important;
+    transition: none !important;
   }
 }

@@ -350,16 +350,37 @@ export const getTranscript = async (req, res) => {
 export const searchTranscript = async (req, res) => {
     try {
         const { meetingCode, query } = req.body;
+        const userId = req.user?.userId || req.user?._id;
 
-        if (!meetingCode || !query) {
+        if (typeof meetingCode !== 'string' || !meetingCode.trim() || typeof query !== 'string' || !query.trim()) {
             return res.status(400).json({
                 success: false,
-                message: 'Meeting code and search query are required'
+                message: 'Meeting code and search query must be non-empty strings'
+            });
+        }
+
+        const meeting = await Meeting.findOne({ meetingCode: meetingCode.trim() });
+        if (!meeting) {
+            return res.status(404).json({
+                success: false,
+                message: 'Meeting not found'
+            });
+        }
+
+        const isHost = meeting.hostId && meeting.hostId.toString() === userId.toString();
+        const isParticipant = meeting.participants.some(
+            p => p.userId && p.userId.toString() === userId.toString()
+        );
+
+        if (!isHost && !isParticipant) {
+            return res.status(403).json({
+                success: false,
+                message: 'Unauthorized: You must be a participant to search transcript'
             });
         }
 
         const transcript = await Transcript.findOne({
-            meetingCode
+            meetingCode: meetingCode.trim()
         }).sort({ createdAt: -1 });
 
         if (!transcript) {
@@ -430,10 +451,11 @@ export const downloadTranscript = async (req, res) => {
         }
 
         const formattedTranscript = transcript.getFormattedTranscript();
+        const safeCode = String(meetingCode).replace(/[^A-Z0-9_-]/gi, '') || 'meeting';
         
         // Set headers for file download
-        res.setHeader('Content-Type', 'text/plain');
-        res.setHeader('Content-Disposition', `attachment; filename="transcript-${meetingCode}.txt"`);
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="transcript-${safeCode}.txt"`);
         
         return res.status(200).send(formattedTranscript);
 

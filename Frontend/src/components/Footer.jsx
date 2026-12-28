@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import '../styles/Footer.css';
 
 // SVG Icons (simple, clean design)
@@ -36,45 +37,70 @@ const SocialIcons = {
 };
 
 const Footer = () => {
-  const [selectedLanguage, setSelectedLanguage] = useState('English');
+  const { t } = useTranslation('common');
   const [showCookieSettings, setShowCookieSettings] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
+  const footerRef = useRef(null);
+
+  useEffect(() => {
+    const el = footerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            setIsVisible(true);
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.08, rootMargin: '0px 0px -20px 0px' }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const footerSections = [
     {
-      title: 'About',
+      title: t('footer.sections.about'),
       links: [
-        { label: 'About Us', href: '#' },
-        { label: 'Our Team', href: '#' },
-        { label: 'Careers', href: '#' },
-        { label: 'Blog', href: '#' },
+        { label: t('footer.sections.aboutUs'), href: '#' },
+        { label: t('footer.sections.ourTeam'), href: '#' },
+        { label: t('footer.sections.careers'), href: '#' },
+        { label: t('footer.sections.blog'), href: '#' },
       ],
     },
     {
-      title: 'Features',
+      title: t('footer.sections.features'),
       links: [
-        { label: 'Video Meetings', href: '#features' },
-        { label: 'Screen Sharing', href: '#features' },
-        { label: 'Live Chat', href: '#features' },
-        { label: 'How It Works', href: '#how-it-works' },
-        { label: 'Secure Meetings', href: '#features' },
+        { label: t('footer.sections.videoMeetings'), href: '#features' },
+        { label: t('footer.sections.screenSharing'), href: '#features' },
+        { label: t('footer.sections.liveChat'), href: '#features' },
+        { label: t('footer.sections.howItWorks'), href: '#how-it-works' },
+        { label: t('footer.sections.secureMeetings'), href: '#features' },
       ],
     },
     {
-      title: 'Resources',
+      title: t('footer.sections.resources'),
       links: [
-        { label: 'Help Center', href: '#' },
-        { label: 'User Guide', href: '#' },
-        { label: 'Developer Resources', href: '#' },
-        { label: 'FAQs', href: '#' },
+        { label: t('footer.sections.helpCenter'), href: '#' },
+        { label: t('footer.sections.userGuide'), href: '#' },
+        { label: t('footer.sections.developerResources'), href: '#' },
+        { label: t('footer.sections.faqs'), href: '#' },
       ],
     },
     {
-      title: 'Support',
+      title: t('footer.sections.support'),
       links: [
-        { label: 'Contact Us', href: '#' },
-        { label: 'Feedback', href: '#' },
-        { label: 'Privacy Policy', href: '/privacy' },
-        { label: 'Terms & Conditions', href: '/terms' },
+        { label: t('footer.sections.contactUs'), href: '#' },
+        { label: t('footer.sections.feedback'), href: '#' },
+        { label: t('footer.privacy'), href: '/privacy' },
+        { label: t('footer.terms'), href: '/terms' },
       ],
     },
   ];
@@ -91,26 +117,24 @@ const Footer = () => {
     { icon: 'Phone', text: '+1 (555) 123-4567', href: 'tel:+15551234567' },
   ];
 
-  const languages = ['English', 'Spanish', 'French', 'German', 'Chinese', 'Hindi'];
-
   return (
-    <footer className="footer">
+    <footer ref={footerRef} className={`footer footer-reveal ${isVisible ? 'is-visible' : ''}`}>
       {/* Main Footer Content */}
       <div className="footer-main">
         <div className="footer-container">
           {/* Left Section: Brand and Contact */}
           <div className="footer-left-section">
             <div className="footer-brand">
-              <img src="/apna-logo.svg" alt="Apna Video Call" className="footer-logo" onError={(e) => { e.target.style.display = 'none'; }} />
+              <img src="/apna-logo.svg" alt={t('appName')} className="footer-logo" onError={(e) => { e.target.style.display = 'none'; }} />
               <div className="footer-brand-info">
-                <h3 className="footer-brand-name">Apna Video Call</h3>
-                <p className="footer-tagline">Connect Anytime, Anywhere</p>
+                <h3 className="footer-brand-name">{t('appName')}</h3>
+                <p className="footer-tagline">{t('footer.tagline')}</p>
               </div>
             </div>
 
             {/* Contact Information */}
             <div className="footer-contact">
-              <h4 className="footer-contact-title">Get in Touch</h4>
+              <h4 className="footer-contact-title">{t('footer.getInTouch')}</h4>
               <div className="contact-links">
                 {contactInfo.map((item, index) => {
                   const IconComponent = SocialIcons[item.icon];
@@ -131,7 +155,7 @@ const Footer = () => {
 
               {/* Social Media Icons */}
               <div className="footer-social">
-                <h4 className="footer-social-title">Follow Us</h4>
+                <h4 className="footer-social-title">{t('footer.followUs')}</h4>
                 <div className="social-icons">
                   {socialLinks.map((social, index) => {
                     const IconComponent = SocialIcons[social.icon];
@@ -149,23 +173,6 @@ const Footer = () => {
                     );
                   })}
                 </div>
-              </div>
-
-              {/* Language Selection */}
-              <div className="footer-language">
-                <label htmlFor="language-select" className="language-label">Language:</label>
-                <select
-                  id="language-select"
-                  value={selectedLanguage}
-                  onChange={(e) => setSelectedLanguage(e.target.value)}
-                  className="language-select"
-                >
-                  {languages.map((lang) => (
-                    <option key={lang} value={lang}>
-                      {lang}
-                    </option>
-                  ))}
-                </select>
               </div>
             </div>
           </div>
@@ -194,19 +201,19 @@ const Footer = () => {
       <div className="footer-bottom">
         <div className="footer-bottom-container">
           <div className="footer-copyright">
-            <p>&copy; 2024 Apna Video Call. All rights reserved.</p>
+            <p>{t('footer.copyright')}</p>
           </div>
 
           <div className="footer-bottom-links">
-            <a href="/terms" className="bottom-link">Terms & Conditions</a>
+            <a href="/terms" className="bottom-link">{t('footer.terms')}</a>
             <span className="link-separator">|</span>
-            <a href="/privacy" className="bottom-link">Privacy Policy</a>
+            <a href="/privacy" className="bottom-link">{t('footer.privacy')}</a>
             <span className="link-separator">|</span>
             <button
               className="bottom-link cookie-settings-btn"
               onClick={() => setShowCookieSettings(!showCookieSettings)}
             >
-              Cookie Settings
+              {t('footer.cookieSettings')}
             </button>
           </div>
         </div>
@@ -216,26 +223,26 @@ const Footer = () => {
       {showCookieSettings && (
         <div className="cookie-settings-modal">
           <div className="cookie-modal-content">
-            <h3>Cookie Settings</h3>
-            <p>We use cookies to enhance your experience. You can manage your preferences below:</p>
+            <h3>{t('footer.cookieModalTitle')}</h3>
+            <p>{t('footer.cookieModalDesc')}</p>
             
             <div className="cookie-options">
               <label className="cookie-checkbox">
                 <input type="checkbox" defaultChecked={true} disabled />
-                <span>Essential Cookies</span>
-                <small>Required for basic site functionality</small>
+                <span>{t('footer.essentialCookies')}</span>
+                <small>{t('footer.essentialCookiesDesc')}</small>
               </label>
               
               <label className="cookie-checkbox">
                 <input type="checkbox" defaultChecked={true} />
-                <span>Analytics Cookies</span>
-                <small>Help us improve your experience</small>
+                <span>{t('footer.analyticsCookies')}</span>
+                <small>{t('footer.analyticsCookiesDesc')}</small>
               </label>
               
               <label className="cookie-checkbox">
                 <input type="checkbox" defaultChecked={false} />
-                <span>Marketing Cookies</span>
-                <small>Personalized content and ads</small>
+                <span>{t('footer.marketingCookies')}</span>
+                <small>{t('footer.marketingCookiesDesc')}</small>
               </label>
             </div>
 
@@ -244,16 +251,15 @@ const Footer = () => {
                 className="cookie-btn cookie-btn-cancel"
                 onClick={() => setShowCookieSettings(false)}
               >
-                Close
+                {t('close')}
               </button>
               <button
                 className="cookie-btn cookie-btn-accept"
                 onClick={() => {
                   setShowCookieSettings(false);
-                  // Handle cookie preferences here
                 }}
               >
-                Save Preferences
+                {t('footer.savePreferences')}
               </button>
             </div>
           </div>

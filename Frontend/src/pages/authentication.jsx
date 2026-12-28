@@ -1,22 +1,36 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
 import ErrorMessage from '../components/ErrorMessage';
+import LanguageSelector from '../components/LanguageSelector';
 import '../styles/authentication.css';
 
 const Authentication = () => {
+  const { t } = useTranslation(['auth', 'common', 'errors']);
   const [isLogin, setIsLogin] = useState(true);
   const [formData, setFormData] = useState({
     name: '',
     username: '',
     password: '',
   });
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [errorKey, setErrorKey] = useState('');
+  const [errorText, setErrorText] = useState('');
+  const [successKey, setSuccessKey] = useState('');
   const [loading, setLoading] = useState(false);
 
   const navigate = useNavigate();
   const { login, register, isAuthenticated } = useAuth();
+  const redirectTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+        redirectTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     // Redirect if already authenticated
@@ -25,40 +39,45 @@ const Authentication = () => {
     }
   }, [isAuthenticated, navigate]);
 
+  const clearFeedback = () => {
+    setErrorKey('');
+    setErrorText('');
+    setSuccessKey('');
+  };
+
   const handleChange = (e) => {
     setFormData({
       ...formData,
       [e.target.name]: e.target.value,
     });
-    setError('');
-    setSuccess('');
+    clearFeedback();
   };
 
   const validateForm = () => {
     if (isLogin) {
       if (!formData.username || !formData.password) {
-        setError('Please fill in all fields');
+        setErrorKey('auth:validation.fillAllFields');
         return false;
       }
     } else {
       if (!formData.name || !formData.username || !formData.password) {
-        setError('Please fill in all fields');
+        setErrorKey('auth:validation.fillAllFields');
         return false;
       }
       if (formData.name.trim().length < 2) {
-        setError('Name must be at least 2 characters long');
+        setErrorKey('auth:validation.nameMinLength');
         return false;
       }
       if (formData.username.trim().length < 3) {
-        setError('Username must be at least 3 characters long');
+        setErrorKey('auth:validation.usernameMinLength');
         return false;
       }
       if (formData.password.length < 6) {
-        setError('Password must be at least 6 characters long');
+        setErrorKey('auth:validation.passwordMinLength');
         return false;
       }
       if (!/^[a-zA-Z0-9_]+$/.test(formData.username.trim())) {
-        setError('Username can only contain letters, numbers, and underscores');
+        setErrorKey('auth:validation.usernameCharset');
         return false;
       }
     }
@@ -67,8 +86,7 @@ const Authentication = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError('');
-    setSuccess('');
+    clearFeedback();
 
     if (!validateForm()) {
       setLoading(false);
@@ -82,24 +100,24 @@ const Authentication = () => {
         const result = await login(formData.username, formData.password);
         
         if (result.success) {
-          setSuccess('Login successful! Redirecting...');
-          setTimeout(() => navigate('/home'), 1000);
+          setSuccessKey('auth:loginSuccessRedirect');
+          redirectTimerRef.current = setTimeout(() => navigate('/home'), 1000);
         } else {
-          setError(result.error || 'Login failed');
+          setErrorText(result.error || t('errors:loginFailed'));
         }
       } else {
         const result = await register(formData.name, formData.username, formData.password);
         
         if (result.success) {
-          setSuccess(result.message || 'Registration successful! Please login.');
+          setSuccessKey('auth:registerSuccessPrompt');
           setIsLogin(true);
           setFormData({ name: '', username: '', password: '' });
         } else {
-          setError(result.error || 'Registration failed');
+          setErrorText(result.error || t('errors:registerFailed'));
         }
       }
     } catch (err) {
-      setError('An unexpected error occurred. Please try again.');
+      setErrorKey('errors:unexpectedError');
     } finally {
       setLoading(false);
     }
@@ -108,30 +126,35 @@ const Authentication = () => {
   const toggleMode = () => {
     setIsLogin(!isLogin);
     setFormData({ name: '', username: '', password: '' });
-    setError('');
-    setSuccess('');
+    clearFeedback();
   };
+
+  const displayedError = errorKey ? t(errorKey) : errorText;
+  const displayedSuccess = successKey ? t(successKey) : '';
 
   return (
     <div className="auth-container">
       <div className="auth-box">
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '12px' }}>
+          <LanguageSelector variant="light" compact />
+        </div>
         <div className="auth-header">
-          <img src="/apna-logo.svg" alt="Apna Video Call" className="auth-logo" onError={(e) => { e.target.style.display = 'none'; }} />
-          <h2>{isLogin ? 'Welcome Back' : 'Create Account'}</h2>
-          <p>{isLogin ? 'Sign in to continue' : 'Sign up to get started'}</p>
+          <img src="/apna-logo.svg" alt={t('common:appName')} className="auth-logo" onError={(e) => { e.target.style.display = 'none'; }} />
+          <h2>{isLogin ? t('auth:welcomeBack') : t('auth:createAccount')}</h2>
+          <p>{isLogin ? t('auth:signInContinue') : t('auth:signUpStart')}</p>
         </div>
 
         <form onSubmit={handleSubmit} className="auth-form">
           {!isLogin && (
             <div className="form-group">
-              <label htmlFor="name">Full Name</label>
+              <label htmlFor="name">{t('auth:fullNameLabel')}</label>
               <input
                 type="text"
                 id="name"
                 name="name"
                 value={formData.name}
                 onChange={handleChange}
-                placeholder="Enter your full name"
+                placeholder={t('auth:fullNamePlaceholder')}
                 disabled={loading}
                 autoComplete="name"
               />
@@ -139,54 +162,54 @@ const Authentication = () => {
           )}
 
           <div className="form-group">
-            <label htmlFor="username">Username</label>
+            <label htmlFor="username">{t('auth:usernameLabel')}</label>
             <input
               type="text"
               id="username"
               name="username"
               value={formData.username}
               onChange={handleChange}
-              placeholder="Enter your username"
+              placeholder={t('auth:usernamePlaceholder')}
               disabled={loading}
               autoComplete="username"
             />
           </div>
 
           <div className="form-group">
-            <label htmlFor="password">Password</label>
+            <label htmlFor="password">{t('auth:passwordLabel')}</label>
             <input
               type="password"
               id="password"
               name="password"
               value={formData.password}
               onChange={handleChange}
-              placeholder="Enter your password"
+              placeholder={t('auth:passwordPlaceholder')}
               disabled={loading}
               autoComplete={isLogin ? "current-password" : "new-password"}
             />
           </div>
 
-          {error && <ErrorMessage message={error} type="error" onClose={() => setError('')} />}
-          {success && <ErrorMessage message={success} type="success" onClose={() => setSuccess('')} />}
+          {displayedError && <ErrorMessage message={displayedError} type="error" onClose={clearFeedback} />}
+          {displayedSuccess && <ErrorMessage message={displayedSuccess} type="success" onClose={clearFeedback} />}
 
           <button 
             type="submit" 
             className="btn btn-primary btn-full"
             disabled={loading}
           >
-            {loading ? 'Please wait...' : isLogin ? 'Sign In' : 'Sign Up'}
+            {loading ? t('common:pleaseWait') : isLogin ? t('auth:signIn') : t('auth:signUp')}
           </button>
         </form>
 
         <div className="auth-footer">
           <p>
-            {isLogin ? "Don't have an account? " : 'Already have an account? '}
+            {isLogin ? `${t('auth:noAccount')} ` : `${t('auth:haveAccount')} `}
             <button 
               onClick={toggleMode} 
               className="link-button"
               disabled={loading}
             >
-              {isLogin ? 'Sign Up' : 'Sign In'}
+              {isLogin ? t('auth:signUp') : t('auth:signIn')}
             </button>
           </p>
         </div>

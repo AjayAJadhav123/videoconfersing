@@ -1,49 +1,31 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { io } from 'socket.io-client';
 import Peer from 'simple-peer';
+import i18n, { getSpeechRecognitionLocale } from '../i18n';
 import { useAuth } from '../contexts/AuthContext';
 import { SOCKET_URL, API_ENDPOINTS } from '../environment';
 import ErrorMessage from '../components/ErrorMessage';
 import TranscriptPanel from '../components/TranscriptPanel';
+import LanguageSelector from '../components/LanguageSelector';
+import { translateErrorMessage } from '../utils/errorTranslator';
 import styles from '../styles/videoComponent.module.css';
 
-// STUN and TURN servers for NAT traversal
-const getICEServers = () => {
-  const servers = {
-    iceServers: [
-      // STUN servers (always included)
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'stun:stun2.l.google.com:19302' },
-    ],
-    iceCandidatePoolSize: 10, // Improves connection speed
-  };
-
-  // Add TURN server if configured (improves connectivity for 8-10% of users)
-  const turnUrl = process.env.REACT_APP_TURN_SERVER_URL;
-  const turnUsername = process.env.REACT_APP_TURN_USERNAME;
-  const turnCredential = process.env.REACT_APP_TURN_CREDENTIAL;
-
-  if (turnUrl && turnUsername && turnCredential) {
-    servers.iceServers.push({
-      urls: turnUrl,
-      username: turnUsername,
-      credential: turnCredential
-    });
-    console.log('✓ TURN server configured for improved connectivity');
-  } else {
-    console.log('Using STUN only (90-92% connectivity expected)');
-  }
-
-  return servers;
+// Default STUN baseline; TURN credentials are fetched dynamically from the authenticated backend endpoint
+const DEFAULT_ICE_SERVERS = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+  ],
+  iceCandidatePoolSize: 10,
 };
-
-const ICE_SERVERS = getICEServers();
 
 const VideoMeet = () => {
   const { meetingId } = useParams();
   const navigate = useNavigate();
+  const { t } = useTranslation(['meeting', 'chat', 'transcription', 'errors', 'common']);
   const { user, token } = useAuth();
 
   const [peers, setPeers] = useState([]);
@@ -78,25 +60,62 @@ const VideoMeet = () => {
   const hasJoinedRef = useRef(false); // Persist join state across renders
   const isStoppingScreenShareRef = useRef(false); // Prevent race conditions
   const isStartingScreenShareRef = useRef(false); // Prevent duplicate getDisplayMedia calls
+  const mediaErrorRef = useRef(false); // Preserve terminal getUserMedia errors against late socket connect
+  const iceServersRef = useRef(DEFAULT_ICE_SERVERS);
   const [isScreenShareLoading, setIsScreenShareLoading] = useState(false);
+  const [screenShareWarning, setScreenShareWarning] = useState('');
+
+  // Always keep local preview attached to camera stream so sharing never mirrors inside local tile
+  useEffect(() => {
+    if (connectionStatus === 'connected' && userVideoRef.current && userStreamRef.current) {
+      if (userVideoRef.current.srcObject !== userStreamRef.current) {
+        userVideoRef.current.srcObject = userStreamRef.current;
+        userVideoRef.current.play?.().catch(() => {});
+      }
+    }
+  }, [connectionStatus, screenShare]);
 
   useEffect(() => {
+    let isEffectActive = true;
     if (!meetingId) {
-      setError('Invalid meeting ID');
+      setError('meeting:errors.invalidMeetingId');
       setConnectionStatus('failed');
       return;
     }
 
-    // Reset join flag for new meeting
+    // Reset join and media error flags for new meeting
     hasJoinedRef.current = false;
+    mediaErrorRef.current = false;
 
     // Check if user has valid token
     if (!token) {
-      setError('Authentication required. Please login to join meetings.');
+      setError('meeting:errors.authRequired');
       setConnectionStatus('failed');
       navigate('/authentication');
       return;
     }
+
+    // Fetch dynamic STUN/TURN configuration from authenticated backend without bundling credentials
+    const iceAbortController = new AbortController();
+    const iceTimeout = setTimeout(() => iceAbortController.abort(), 3000);
+    const iceConfigPromise = fetch(API_ENDPOINTS.GET_ICE_SERVERS, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: iceAbortController.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.success && Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+          iceServersRef.current = {
+            iceServers: data.iceServers,
+            iceCandidatePoolSize: data.iceCandidatePoolSize || 10,
+          };
+          console.log(data.turnConfigured ? '✓ STUN + TURN servers loaded' : 'Using STUN only (no TURN configured)');
+        }
+      })
+      .catch(() => {
+        console.log('Using STUN baseline configuration');
+      })
+      .finally(() => clearTimeout(iceTimeout));
 
     // Initialize socket connection with JWT authentication
     console.log('🔐 Initializing Socket.IO connection...');
@@ -119,6 +138,10 @@ const VideoMeet = () => {
     const handleConnect = () => {
       console.log('✓ Socket connected:', socketRef.current.id);
       console.log('Transport:', socketRef.current.io.engine.transport.name);
+      if (mediaErrorRef.current) {
+        console.warn('Skipping connected UI transition due to local media error');
+        return;
+      }
       setConnectionStatus('connected');
       setError('');
       if (hasJoinedRef.current) {
@@ -142,7 +165,7 @@ const VideoMeet = () => {
       // Check if error is authentication-related
       if (err.message && (err.message.includes('Authentication') || err.message.includes('token'))) {
         setConnectionStatus('failed');
-        setError('Authentication failed with server. Please login again and try joining the meeting.');
+        setError('meeting:errors.authFailedServer');
         console.error('💡 DEBUG: This likely means the JWT token is invalid or expired.');
         console.error('💡 DEBUG: Try logging out and logging back in.');
         setTimeout(() => navigate('/authentication'), 3000);
@@ -162,8 +185,10 @@ const VideoMeet = () => {
 
     const handleReconnect = (attemptNumber) => {
       console.log('Socket reconnected after', attemptNumber, 'attempts');
-      setConnectionStatus('connected');
-      setError('');
+      if (!mediaErrorRef.current) {
+        setConnectionStatus('connected');
+        setError('');
+      }
       // Rejoin the call after reconnection
       if (userStreamRef.current && !hasJoinedRef.current) {
         hasJoinedRef.current = true;
@@ -174,7 +199,7 @@ const VideoMeet = () => {
     const handleReconnectFailed = () => {
       console.error('Socket reconnection failed');
       setConnectionStatus('failed');
-      setError('Could not reconnect to server. Please refresh the page.');
+      setError('meeting:errors.reconnectFailed');
     };
 
     socketRef.current.on('connect', handleConnect);
@@ -230,7 +255,14 @@ const VideoMeet = () => {
     };
 
     getUserMediaWithFallback()
-      .then((stream) => {
+      .then(async (stream) => {
+        await iceConfigPromise;
+        if (!isEffectActive || !socketRef.current) {
+          stream.getTracks().forEach((track) => {
+            try { track.stop(); } catch (e) {}
+          });
+          return;
+        }
         userStreamRef.current = stream;
         const videoTrack = stream.getVideoTracks()[0];
         
@@ -394,7 +426,8 @@ const VideoMeet = () => {
 
         const handleSocketError = (errorMsg) => {
           console.error('Socket error:', errorMsg);
-          setError(errorMsg.message || 'An error occurred');
+          const raw = errorMsg?.code || errorMsg?.message || '';
+          setError(translateErrorMessage(raw, i18n.t, 'meeting:errors.genericError'));
         };
 
         // ==================== TRANSCRIPT EVENT HANDLERS ====================
@@ -418,6 +451,9 @@ const VideoMeet = () => {
           setIsTranscribing(false);
         };
 
+        if (!isEffectActive || !socketRef.current) {
+          return;
+        }
         // Register all event listeners
         socketRef.current.on('user-joined', handleUserJoined);
         socketRef.current.on('signal', handleSignal);
@@ -430,24 +466,28 @@ const VideoMeet = () => {
         socketRef.current.on('transcript-stopped', handleTranscriptStopped);
       })
       .catch((error) => {
+        if (!isEffectActive) return;
         console.error('Error accessing media devices:', error);
+        mediaErrorRef.current = true;
         setConnectionStatus('failed');
         
-        let errorMessage = 'Please allow camera and microphone access to join the meeting.';
+        let errorKey = 'meeting:errors.allowMedia';
         if (error.name === 'NotAllowedError') {
-          errorMessage = 'Camera and microphone access denied. Please grant permissions and reload.';
+          errorKey = 'meeting:errors.permissionDenied';
         } else if (error.name === 'NotFoundError') {
-          errorMessage = 'No camera or microphone found. Please connect devices and reload.';
+          errorKey = 'meeting:errors.noDeviceFound';
         } else if (error.name === 'NotReadableError') {
-          errorMessage = 'Camera or microphone is already in use by another application.';
+          errorKey = 'meeting:errors.deviceInUse';
         }
         
-        setError(errorMessage);
+        setError(errorKey);
       });
 
     return () => {
       // Cleanup
+      isEffectActive = false;
       console.log('Cleaning up meeting...');
+      iceAbortController.abort();
       
       // Clear race condition flag
       isStoppingScreenShareRef.current = false;
@@ -501,7 +541,7 @@ const VideoMeet = () => {
       initiator: true,
       trickle: false,
       stream,
-      config: ICE_SERVERS,
+      config: iceServersRef.current,
     });
 
     peer.on('signal', (signal) => {
@@ -555,7 +595,7 @@ const VideoMeet = () => {
       initiator: false,
       trickle: false,
       stream,
-      config: ICE_SERVERS,
+      config: iceServersRef.current,
     });
 
     peer.on('signal', (signal) => {
@@ -649,7 +689,7 @@ const VideoMeet = () => {
     // Verify camera stream exists before requesting display media
     const originalVideoTrack = userStreamRef.current?.getVideoTracks()[0];
     if (!originalVideoTrack) {
-      setError('No video track available. Please enable your camera first.');
+      setError('meeting:errors.noVideoTrack');
       return;
     }
 
@@ -657,22 +697,64 @@ const VideoMeet = () => {
     isStartingScreenShareRef.current = true;
     setIsScreenShareLoading(true);
     setError('');
+    setScreenShareWarning('');
+
+    const isSelfMeetingCapture = (track) => {
+      if (!track) return false;
+      const settings = typeof track.getSettings === 'function' ? track.getSettings() : {};
+      const displaySurface = settings?.displaySurface || '';
+      if (displaySurface === 'monitor') return false;
+
+      const label = (track.label || '').toLowerCase();
+      if (!label || label.startsWith('screen:')) return false;
+
+      const docTitle = (typeof document !== 'undefined' && document.title) ? document.title.trim().toLowerCase() : '';
+      const originHost = (typeof window !== 'undefined' && window.location?.host) ? window.location.host.toLowerCase() : '';
+      const normalizedMeetingId = (meetingId || '').trim().toLowerCase();
+
+      const matchesTitle = Boolean(docTitle && docTitle.length > 2 && label.includes(docTitle));
+      const matchesOrigin = Boolean(originHost && label.includes(originHost));
+      const matchesMeetingId = Boolean(normalizedMeetingId && normalizedMeetingId.length >= 4 && label.includes(normalizedMeetingId));
+      const matchesKnownAppLabel =
+        label.includes('apna video call') ||
+        label.includes('video conferencing app') ||
+        label.includes('current tab');
+
+      return (
+        (displaySurface === 'browser' || displaySurface === 'window' || !displaySurface) &&
+        (matchesTitle || matchesOrigin || matchesMeetingId || matchesKnownAppLabel)
+      );
+    };
 
     try {
-      // Call getDisplayMedia immediately inside click handler
+      // Call getDisplayMedia immediately inside click handler, excluding current tab when supported
       let screenStream;
       try {
-        screenStream = await navigator.mediaDevices.getDisplayMedia({
-          video: true,
-          audio: false
-        });
+        try {
+          screenStream = await navigator.mediaDevices.getDisplayMedia({
+            video: true,
+            audio: false,
+            selfBrowserSurface: 'exclude',
+            surfaceSwitching: 'include',
+            systemAudio: 'exclude'
+          });
+        } catch (constraintError) {
+          if (constraintError?.name === 'TypeError' || constraintError?.name === 'OverconstrainedError') {
+            screenStream = await navigator.mediaDevices.getDisplayMedia({
+              video: true,
+              audio: false
+            });
+          } else {
+            throw constraintError;
+          }
+        }
       } catch (displayMediaError) {
         if (displayMediaError.name === 'NotAllowedError' || displayMediaError.name === 'AbortError') {
-          setError('Screen sharing permission denied or cancelled');
+          setError('meeting:errors.screenShareDenied');
         } else if (displayMediaError.name === 'NotFoundError') {
-          setError('No screen available to share');
+          setError('meeting:errors.noScreenAvailable');
         } else {
-          setError('Failed to start screen sharing. Please try again.');
+          setError('meeting:errors.screenShareFailed');
         }
         console.error('getDisplayMedia error:', displayMediaError);
         return;
@@ -680,7 +762,7 @@ const VideoMeet = () => {
 
       const screenTrack = screenStream.getVideoTracks()[0];
       if (!screenTrack) {
-        setError('Failed to capture screen');
+        setError('meeting:errors.screenCaptureFailed');
         screenStream?.getTracks().forEach(t => t.stop());
         return;
       }
@@ -689,8 +771,11 @@ const VideoMeet = () => {
         trackID: screenTrack.id,
         readyState: screenTrack.readyState,
         enabled: screenTrack.enabled,
-        label: screenTrack.label
+        label: screenTrack.label,
+        displaySurface: screenTrack.getSettings?.()?.displaySurface
       });
+
+      setScreenShareWarning(isSelfMeetingCapture(screenTrack) ? 'meeting:warnings.selfShareMirror' : '');
 
       // Store the single active display stream and track
       displayStreamRef.current = screenStream;
@@ -791,7 +876,7 @@ const VideoMeet = () => {
         }
       }
       
-      setError('Failed to start screen sharing. Please try again.');
+      setError('meeting:errors.screenShareFailed');
       setScreenShare(false);
     } finally {
       isStartingScreenShareRef.current = false;
@@ -856,7 +941,7 @@ const VideoMeet = () => {
             console.log('Using fallback camera stream');
           } catch (fallbackErr) {
             console.error('All camera restoration attempts failed:', fallbackErr);
-            setError('Failed to restore camera. Please refresh the page or rejoin the meeting.');
+            setError('meeting:errors.cameraRestoreFailed');
             setScreenShare(false);
             setUserVideoAudio((prev) => ({ ...prev, video: false }));
             screenTrackRef.current = null;
@@ -923,13 +1008,14 @@ const VideoMeet = () => {
       
       // Update state
       setScreenShare(false);
+      setScreenShareWarning('');
       setUserVideoAudio((prev) => ({ ...prev, video: true }));
       setError('');
       
       console.log('✓ Screen sharing stopped, camera fully restored');
     } catch (error) {
       console.error('Error in stopScreenShare:', error);
-      setError('Error stopping screen share. Please try again.');
+      setError('meeting:errors.screenStopFailed');
       setScreenShare(false);
       screenTrackRef.current = null;
     } finally {
@@ -973,14 +1059,11 @@ const VideoMeet = () => {
     const link = window.location.href;
     navigator.clipboard.writeText(link)
       .then(() => {
-        setError('');
-        // Show success briefly
-        const tempMsg = 'Meeting link copied!';
-        setError(tempMsg);
+        setError('meeting:linkCopied');
         setTimeout(() => setError(''), 2000);
       })
       .catch(() => {
-        setError('Failed to copy link');
+        setError('meeting:copyFailed');
       });
   };
 
@@ -994,14 +1077,15 @@ const VideoMeet = () => {
       // Check browser support
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRecognition) {
-        const error = 'Speech recognition not supported in this browser. Please use Chrome, Edge, or Safari.';
-        console.error('❌ ' + error);
-        setTranscriptError(error);
+        console.error('❌ Speech recognition not supported in this browser.');
+        setTranscriptError('transcription:errors.unsupportedBrowser');
         return;
       }
 
       console.log('📝 Starting transcription for meeting:', meetingId);
       console.log('📝 Backend URL:', API_ENDPOINTS.START_TRANSCRIPTION);
+
+      const speechLocale = getSpeechRecognitionLocale();
 
       // Start transcription on backend
       const response = await fetch(API_ENDPOINTS.START_TRANSCRIPTION, {
@@ -1012,7 +1096,7 @@ const VideoMeet = () => {
         },
         body: JSON.stringify({
           meetingCode: meetingId,
-          language: 'en-US'
+          language: speechLocale
         })
       });
 
@@ -1021,7 +1105,7 @@ const VideoMeet = () => {
       console.log('📝 Backend response data:', data);
       
       if (!response.ok) {
-        throw new Error(data.message || `Failed to start transcription (${response.status})`);
+        throw new Error(translateErrorMessage(data?.message, i18n.t, 'transcription:errors.startFailed'));
       }
 
       console.log('✓ Backend transcription started:', data);
@@ -1030,7 +1114,7 @@ const VideoMeet = () => {
       const recognition = new SpeechRecognition();
       recognition.continuous = true;
       recognition.interimResults = true;
-      recognition.lang = 'en-US';
+      recognition.lang = speechLocale;
       recognition.maxAlternatives = 1;
 
       // FIX #2: Mark recognition as active using ref before starting
@@ -1073,7 +1157,7 @@ const VideoMeet = () => {
             }
             
             const segment = {
-              speaker: user?.username || 'You',
+              speaker: user?.username || i18n.t('transcription:speakerFallback'),
               speakerId: socketRef.current?.id || 'local',
               text: transcript,
               timestamp: new Date().toISOString(),
@@ -1138,16 +1222,16 @@ const VideoMeet = () => {
         }
         
         if (event.error === 'not-allowed') {
-          setTranscriptError('Microphone access denied. Please grant permission and try again.');
+          setTranscriptError('transcription:errors.micDenied');
           recognitionIsActiveRef.current = false;
           setIsTranscribing(false);
           return;
         }
         
         if (event.error === 'network') {
-          setTranscriptError('Network error. Transcription stopped.');
+          setTranscriptError('transcription:errors.networkError');
         } else {
-          setTranscriptError(`Speech recognition error: ${event.error}`);
+          setTranscriptError(i18n.t('transcription:errors.speechGeneric', { error: event.error }));
         }
       };
 
@@ -1172,7 +1256,7 @@ const VideoMeet = () => {
 
     } catch (error) {
       console.error('Error starting transcription:', error);
-      setTranscriptError(error.message || 'Failed to start transcription');
+      setTranscriptError('transcription:errors.startFailed');
       setIsTranscribing(false);
       recognitionIsActiveRef.current = false;
     }
@@ -1222,7 +1306,7 @@ const VideoMeet = () => {
 
     } catch (error) {
       console.error('Error stopping transcription:', error);
-      setTranscriptError('Failed to stop transcription');
+      setTranscriptError('transcription:errors.stopFailed');
     }
   };
 
@@ -1256,18 +1340,22 @@ const VideoMeet = () => {
       console.log('✓ Transcript downloaded');
     } catch (error) {
       console.error('Error downloading transcript:', error);
-      setTranscriptError('Failed to download transcript');
+      setTranscriptError('transcription:errors.downloadFailed');
     }
   };
 
+  const resolveDisplayText = (value) => {
+    if (!value || typeof value !== 'string') return '';
+    return value.includes(':') ? t(value, { defaultValue: value }) : value;
+  };
 
   if (connectionStatus === 'connecting') {
     return (
       <div className={styles.videoContainer}>
         <div className={styles.connectingContainer}>
           <div className={styles.spinner}></div>
-          <h2>Connecting to meeting...</h2>
-          <p>Meeting ID: {meetingId}</p>
+          <h2>{t('meeting:connecting')}</h2>
+          <p>{t('meeting:meetingIdLabel', { id: meetingId })}</p>
         </div>
       </div>
     );
@@ -1277,24 +1365,24 @@ const VideoMeet = () => {
     return (
       <div className={styles.videoContainer}>
         <div className={styles.errorContainer}>
-          <h2>⚠️ Connection Failed</h2>
-          <p>{error}</p>
+          <h2>{t('meeting:connectionFailedTitle')}</h2>
+          <p>{resolveDisplayText(error)}</p>
           <div className={styles.errorDetails}>
-            <h3>Troubleshooting Steps:</h3>
+            <h3>{t('meeting:troubleshootingTitle')}</h3>
             <ul>
-              <li>✓ Check that the backend server is running (should be on port 8080)</li>
-              <li>✓ Check that you have granted camera and microphone permissions</li>
-              <li>✓ Try refreshing the page</li>
-              <li>✓ Check your browser console for more details (F12)</li>
-              <li>✓ Ensure no firewall is blocking the connection</li>
+              <li>{t('meeting:troubleshooting.step1')}</li>
+              <li>{t('meeting:troubleshooting.step2')}</li>
+              <li>{t('meeting:troubleshooting.step3')}</li>
+              <li>{t('meeting:troubleshooting.step4')}</li>
+              <li>{t('meeting:troubleshooting.step5')}</li>
             </ul>
           </div>
           <div className={styles.errorActions}>
             <button className={styles.btn} onClick={() => window.location.reload()}>
-              Retry
+              {t('common:retry')}
             </button>
             <button className={styles.btn} onClick={() => navigate('/home')}>
-              Back to Home
+              {t('common:backToHome')}
             </button>
           </div>
         </div>
@@ -1306,28 +1394,47 @@ const VideoMeet = () => {
     <div className={styles.videoContainer}>
       <div className={styles.header}>
         <div className={styles.meetingInfo}>
-          <h2>Meeting: {meetingId}</h2>
+          <h2>{t('meeting:headerCode', { id: meetingId })}</h2>
           <span className={styles.participantCount}>
-            👥 {peers.length + 1} participant{peers.length !== 0 ? 's' : ''}
+            👥 {t('meeting:participantCount', { count: peers.length + 1 })}
           </span>
           <button className={styles.copyBtn} onClick={copyMeetingLink}>
-            📋 Copy Link
+            📋 {t('meeting:copyLink')}
           </button>
         </div>
-        <button className={styles.leaveBtn} onClick={leaveMeeting}>
-          Leave Meeting
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <LanguageSelector variant="dark" compact />
+          <button className={styles.leaveBtn} onClick={leaveMeeting}>
+            {t('meeting:leaveMeeting')}
+          </button>
+        </div>
       </div>
 
-      {error && error !== 'Meeting link copied!' && (
+      {error && error !== 'meeting:linkCopied' && (
         <div className={styles.notificationBar}>
-          <ErrorMessage message={error} type="error" onClose={() => setError('')} />
+          <ErrorMessage message={resolveDisplayText(error)} type="error" onClose={() => setError('')} />
         </div>
       )}
 
-      {error === 'Meeting link copied!' && (
+      {screenShareWarning && (
         <div className={styles.notificationBar}>
-          <ErrorMessage message={error} type="success" onClose={() => setError('')} />
+          <ErrorMessage
+            message={resolveDisplayText(screenShareWarning)}
+            type="warning"
+            onClose={() => setScreenShareWarning('')}
+          />
+        </div>
+      )}
+
+      {error === 'meeting:linkCopied' && (
+        <div className={styles.notificationBar}>
+          <ErrorMessage message={t('meeting:linkCopied')} type="success" onClose={() => setError('')} />
+        </div>
+      )}
+
+      {transcriptError && (
+        <div className={styles.notificationBar}>
+          <ErrorMessage message={resolveDisplayText(transcriptError)} type="error" onClose={() => setTranscriptError('')} />
         </div>
       )}
 
@@ -1345,10 +1452,10 @@ const VideoMeet = () => {
               className={styles.video}
             />
             <div className={styles.videoLabel}>
-              <span className={styles.userName}>You ({user?.username || 'Guest'})</span>
-              {!userVideoAudio.video && <span className={styles.statusBadge}>📷 Off</span>}
-              {!userVideoAudio.audio && <span className={styles.statusBadge}>🔇 Muted</span>}
-              {screenShare && <span className={styles.statusBadge}>🖥️ Sharing</span>}
+              <span className={styles.userName}>{t('meeting:youLabel', { name: user?.username || t('meeting:guest') })}</span>
+              {!userVideoAudio.video && <span className={styles.statusBadge}>📷 {t('meeting:statusOff')}</span>}
+              {!userVideoAudio.audio && <span className={styles.statusBadge}>🔇 {t('meeting:statusMuted')}</span>}
+              {screenShare && <span className={styles.statusBadge}>🖥️ {t('meeting:statusSharing')}</span>}
             </div>
           </div>
 
@@ -1361,13 +1468,13 @@ const VideoMeet = () => {
         {showChat && (
           <div className={styles.chatPanel}>
             <div className={styles.chatHeader}>
-              <h3>Chat ({messages.length})</h3>
-              <button onClick={() => setShowChat(false)} aria-label="Close chat">✕</button>
+              <h3>{t('chat:header', { count: messages.length })}</h3>
+              <button onClick={() => setShowChat(false)} aria-label={t('chat:closeAria')}>✕</button>
             </div>
             <div className={styles.chatMessages}>
               {messages.length === 0 ? (
                 <div className={styles.emptyChatMessage}>
-                  <p>No messages yet. Start the conversation!</p>
+                  <p>{t('chat:empty')}</p>
                 </div>
               ) : (
                 messages.map((msg, index) => (
@@ -1387,10 +1494,10 @@ const VideoMeet = () => {
                 type="text"
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder="Type a message..."
+                placeholder={t('chat:placeholder')}
                 maxLength={500}
               />
-              <button type="submit" disabled={!message.trim()}>Send</button>
+              <button type="submit" disabled={!message.trim()}>{t('chat:send')}</button>
             </form>
           </div>
         )}
@@ -1400,54 +1507,54 @@ const VideoMeet = () => {
         <button
           className={`${styles.controlBtn} ${!userVideoAudio.audio ? styles.off : ''}`}
           onClick={toggleAudio}
-          title={userVideoAudio.audio ? 'Mute microphone' : 'Unmute microphone'}
-          aria-label={userVideoAudio.audio ? 'Mute' : 'Unmute'}
+          title={userVideoAudio.audio ? t('meeting:tooltips.mute') : t('meeting:tooltips.unmute')}
+          aria-label={userVideoAudio.audio ? t('meeting:controls.mute') : t('meeting:controls.unmute')}
         >
           <span className={styles.controlIcon}>{userVideoAudio.audio ? '🎤' : '🔇'}</span>
-          <span className={styles.controlLabel}>{userVideoAudio.audio ? 'Mute' : 'Unmute'}</span>
+          <span className={styles.controlLabel}>{userVideoAudio.audio ? t('meeting:controls.mute') : t('meeting:controls.unmute')}</span>
         </button>
         
         <button
           className={`${styles.controlBtn} ${!userVideoAudio.video ? styles.off : ''}`}
           onClick={toggleVideo}
-          title={userVideoAudio.video ? 'Turn off camera' : 'Turn on camera'}
-          aria-label={userVideoAudio.video ? 'Stop Video' : 'Start Video'}
+          title={userVideoAudio.video ? t('meeting:tooltips.stopVideo') : t('meeting:tooltips.startVideo')}
+          aria-label={userVideoAudio.video ? t('meeting:controls.stopVideo') : t('meeting:controls.startVideo')}
         >
           <span className={styles.controlIcon}>{userVideoAudio.video ? '📹' : '🚫'}</span>
-          <span className={styles.controlLabel}>{userVideoAudio.video ? 'Stop Video' : 'Start Video'}</span>
+          <span className={styles.controlLabel}>{userVideoAudio.video ? t('meeting:controls.stopVideo') : t('meeting:controls.startVideo')}</span>
         </button>
         
         <button
           className={`${styles.controlBtn} ${styles.endCall}`}
           onClick={leaveMeeting}
-          title="Leave meeting"
-          aria-label="End Call"
+          title={t('meeting:tooltips.leave')}
+          aria-label={t('meeting:controls.endCall')}
         >
           <span className={styles.controlIcon}>📞</span>
-          <span className={styles.controlLabel}>End Call</span>
+          <span className={styles.controlLabel}>{t('meeting:controls.endCall')}</span>
         </button>
         
         <button
           className={`${styles.controlBtn} ${screenShare ? styles.active : ''}`}
           onClick={toggleScreenShare}
           disabled={isScreenShareLoading}
-          title={isScreenShareLoading ? 'Waiting for screen selection...' : (screenShare ? 'Stop screen sharing' : 'Share your screen')}
-          aria-label="Share Screen"
+          title={isScreenShareLoading ? t('meeting:tooltips.startingShare') : (screenShare ? t('meeting:tooltips.stopShare') : t('meeting:tooltips.shareScreen'))}
+          aria-label={t('meeting:controls.shareScreen')}
         >
           <span className={styles.controlIcon}>🖥️</span>
           <span className={styles.controlLabel}>
-            {isScreenShareLoading ? 'Starting...' : (screenShare ? 'Stop Share' : 'Share Screen')}
+            {isScreenShareLoading ? t('meeting:controls.starting') : (screenShare ? t('meeting:controls.stopShare') : t('meeting:controls.shareScreen'))}
           </span>
         </button>
         
         <button
           className={`${styles.controlBtn} ${showChat ? styles.active : ''}`}
           onClick={() => setShowChat(!showChat)}
-          title="Toggle chat panel"
-          aria-label="Toggle Chat"
+          title={t('meeting:tooltips.toggleChat')}
+          aria-label={t('meeting:controls.chat')}
         >
           <span className={styles.controlIcon}>💬</span>
-          <span className={styles.controlLabel}>Chat</span>
+          <span className={styles.controlLabel}>{t('meeting:controls.chat')}</span>
           {messages.length > 0 && !showChat && (
             <span className={styles.chatBadge}>{messages.length}</span>
           )}
@@ -1456,22 +1563,22 @@ const VideoMeet = () => {
         <button
           className={`${styles.controlBtn} ${isTranscribing ? styles.active : ''} ${showTranscriptPanel ? styles.on : ''}`}
           onClick={isTranscribing ? stopTranscription : startTranscription}
-          title={isTranscribing ? 'Stop transcription' : 'Start transcription'}
-          aria-label={isTranscribing ? 'Stop Transcription' : 'Start Transcription'}
+          title={isTranscribing ? t('meeting:tooltips.stopTranscript') : t('meeting:tooltips.startTranscript')}
+          aria-label={isTranscribing ? t('meeting:controls.stopTranscript') : t('meeting:controls.transcript')}
         >
           <span className={styles.controlIcon}>{isTranscribing ? '⏸️' : '📝'}</span>
-          <span className={styles.controlLabel}>{isTranscribing ? 'Stop Transcript' : 'Transcript'}</span>
+          <span className={styles.controlLabel}>{isTranscribing ? t('meeting:controls.stopTranscript') : t('meeting:controls.transcript')}</span>
         </button>
         
         {transcriptSegments.length > 0 && (
           <button
             className={`${styles.controlBtn} ${showTranscriptPanel ? styles.active : ''}`}
             onClick={toggleTranscriptPanel}
-            title="View transcript"
-            aria-label="View Transcript"
+            title={t('meeting:tooltips.viewTranscript')}
+            aria-label={t('meeting:controls.viewTranscript')}
           >
             <span className={styles.controlIcon}>📄</span>
-            <span className={styles.controlLabel}>View Transcript</span>
+            <span className={styles.controlLabel}>{t('meeting:controls.viewTranscript')}</span>
             <span className={styles.chatBadge}>{transcriptSegments.length}</span>
           </button>
         )}
@@ -1497,10 +1604,11 @@ const VideoMeet = () => {
 };
 
 const Video = React.memo(({ peer, peerID, index }) => {
+  const { t } = useTranslation('meeting');
   const ref = useRef();
   const [isConnected, setIsConnected] = useState(false);
   const streamSetRef = useRef(false);
-  const [displayName, setDisplayName] = useState(`Participant ${index + 1}`);
+  const [isRemoteScreen, setIsRemoteScreen] = useState(false);
 
   useEffect(() => {
     const videoElement = ref.current;
@@ -1576,7 +1684,9 @@ const Video = React.memo(({ peer, peerID, index }) => {
         
         if (ref.current.srcObject !== pcStream) {
           ref.current.srcObject = pcStream;
+          streamSetRef.current = true;
           setIsConnected(true);
+          ref.current.play?.().catch(() => {});
           console.log(`✅ Video element updated with stream for peer ${peerID}`);
         }
       }
@@ -1592,39 +1702,31 @@ const Video = React.memo(({ peer, peerID, index }) => {
         videoTrackLabel: videoTracks[0]?.label || 'none',
       });
       
-      // Prevent duplicate stream assignment
-      if (streamSetRef.current) {
+      // Prevent duplicate stream assignment or overwriting an active track-attached stream
+      if (streamSetRef.current && ref.current?.srcObject) {
         console.warn(`⚠️ Stream already set for peer ${peerID}, ignoring duplicate`);
         return;
       }
       
       if (ref.current) {
-        // Clear any existing stream first
-        if (ref.current.srcObject) {
-          const tracks = ref.current.srcObject.getTracks();
-          console.log(`🗑️ Clearing ${tracks.length} existing tracks for peer ${peerID}`);
-          tracks.forEach(track => {
-            try {
-              track.stop();
-            } catch (err) {
-              console.warn('Error stopping existing track:', err);
-            }
-          });
+        // Detach prior reference cleanly without stopping shared receiver tracks
+        if (ref.current.srcObject !== stream) {
+          ref.current.srcObject = stream;
         }
-        
-        // Set the new stream
-        ref.current.srcObject = stream;
         pcStream = stream; // Store for reference
         streamSetRef.current = true;
         setIsConnected(true);
+        ref.current.play?.().catch(() => {});
         
         console.log(`✅ Stream set for peer ${peerID}`);
         
         // Try to identify if this is screen share
-        if (videoTracks[0]?.label.toLowerCase().includes('screen') || 
-            videoTracks[0]?.label.toLowerCase().includes('display')) {
-          setDisplayName(`📺 Participant ${index + 1} (Screen)`);
+        const vLabel = (videoTracks[0]?.label || '').toLowerCase();
+        if (vLabel.includes('screen') || vLabel.includes('display')) {
+          setIsRemoteScreen(true);
           console.log(`🖥️ Detected screen share from participant ${index + 1}`);
+        } else {
+          setIsRemoteScreen(false);
         }
       }
     };
@@ -1665,17 +1767,8 @@ const Video = React.memo(({ peer, peerID, index }) => {
         peer._pc.removeEventListener('track', handleTrack);
       }
 
-      // Cleanup video element
+      // Cleanup video element without stopping remote receiver tracks prematurely
       if (videoElement && videoElement.srcObject) {
-        const tracks = videoElement.srcObject.getTracks();
-        console.log(`🧹 Cleaning up ${tracks.length} tracks for peer ${peerID}`);
-        tracks.forEach(track => {
-          try {
-            track.stop();
-          } catch (err) {
-            console.warn('Error stopping track in cleanup:', err);
-          }
-        });
         videoElement.srcObject = null;
       }
       streamSetRef.current = false;
@@ -1696,11 +1789,15 @@ const Video = React.memo(({ peer, peerID, index }) => {
       {!isConnected && (
         <div className={styles.connectingOverlay}>
           <div className={styles.spinner}></div>
-          <span>Connecting...</span>
+          <span>{t('connectingPeer')}</span>
         </div>
       )}
       <div className={styles.videoLabel}>
-        <span className={styles.userName}>{displayName}</span>
+        <span className={styles.userName}>
+          {isRemoteScreen
+            ? `📺 ${t('participantScreenLabel', { index: index + 1 })}`
+            : t('participantLabel', { index: index + 1 })}
+        </span>
       </div>
     </div>
   );

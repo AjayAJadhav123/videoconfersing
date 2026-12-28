@@ -3,7 +3,7 @@ import validator from "validator";
 import xss from "xss";
 
 // Sanitize string input - remove HTML/XSS and trim
-const sanitizeString = (input) => {
+export const sanitizeString = (input) => {
     if (typeof input !== 'string') return input;
     return xss(validator.trim(input));
 };

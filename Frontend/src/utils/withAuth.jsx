@@ -8,7 +8,8 @@ const withAuth = (Component) => {
     const navigate = useNavigate();
 
     useEffect(() => {
-      if (!loading && !isAuthenticated) {
+      const currentPath = window.location.pathname;
+      if (!loading && !isAuthenticated && currentPath !== '/' && currentPath !== '/auth' && currentPath !== '/authentication') {
         navigate('/authentication', { replace: true });
       }
     }, [isAuthenticated, loading, navigate]);

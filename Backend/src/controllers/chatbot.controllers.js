@@ -1,5 +1,16 @@
 import fetch from 'node-fetch';
 
+const redactSensitive = (value, activeKey) => {
+  if (typeof value !== 'string') return '';
+  let out = value
+    .replace(/key=[^&\s"']+/gi, 'key=[REDACTED]')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_API_KEY]');
+  if (activeKey && typeof activeKey === 'string') {
+    out = out.split(activeKey).join('[REDACTED_API_KEY]');
+  }
+  return out;
+};
+
 /**
  * Send message to Gemini AI
  * Protected endpoint - requires JWT authentication
@@ -59,7 +70,15 @@ export const sendMessage = async (req, res) => {
     const apiUrl = `https://generativelanguage.googleapis.com/${GEMINI_API_VERSION}/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`;
     
     const cleanMessage = message.trim();
-    
+    const rawLang = typeof req.body.language === 'string' ? req.body.language.trim().toLowerCase().split('-')[0] : 'en';
+    const responseLanguage = rawLang === 'hi' ? 'hi' : rawLang === 'mr' ? 'mr' : 'en';
+
+    const languageInstruction = responseLanguage === 'hi'
+      ? `ACTIVE USER UI LANGUAGE: Hindi (हिन्दी). Respond STRICTLY in natural Hindi (Devanagari script), including rejection notices if off-topic: "मैं विशेष रूप से Apna Video Call के लिए सहायता करने हेतु बनाया गया हूँ। मैं आपको वीडियो कॉलिंग, स्क्रीन शेयरिंग, मीटिंग, चैट, ट्रांसक्रिप्शन और समस्या निवारण जैसी सुविधाओं में मदद कर सकता हूँ। आप Apna Video Call के बारे में क्या जानना चाहते हैं?"`
+      : responseLanguage === 'mr'
+        ? `ACTIVE USER UI LANGUAGE: Marathi (मराठी). Respond STRICTLY in natural Marathi (Devanagari script), including rejection notices if off-topic: "मी खास Apna Video Call साठी मदत करण्यासाठी तयार केलेला आहे. मी तुम्हाला व्हिडिओ कॉलिंग, स्क्रीन शेअरिंग, मीटिंग्ज, चॅट, ट्रान्सक्रिप्शन आणि समस्यानिवारण यांसारख्या वैशिष्ट्यांबद्दल मदत करू शकतो. तुम्हाला Apna Video Call बद्दल काय जाणून घ्यायचे आहे?"`
+        : `ACTIVE USER UI LANGUAGE: English. Respond in English (unless the user explicitly writes in Hindi or Marathi, in which case reply in that language). If unrelated, use: "I'm designed specifically to help with Apna Video Call. I can help you with features like video calling, screen sharing, meetings, chat, transcription, and troubleshooting. What would you like to know about Apna Video Call?"`;
+
     const requestBody = {
       contents: [
         {
@@ -87,17 +106,14 @@ STRICT RULES:
 - Never expose API keys, JWT tokens, or sensitive information
 - For questions about how to use specific Apna features, provide step-by-step guidance
 
-REJECTION TEMPLATE:
-If a question is unrelated to Apna Video Call, respond with: "I'm designed specifically to help with Apna Video Call. I can help you with features like video calling, screen sharing, meetings, chat, transcription, and troubleshooting. What would you like to know about Apna Video Call?"
-
 LANGUAGE HANDLING:
-- If user types in Marathi or Hindi, respond in that language when possible
+- ${languageInstruction}
 - Understand and correct common spelling mistakes and typos
 - Maintain conversation context for follow-up questions
 
 USER QUESTION: ${cleanMessage}
 
-Remember: Answer ONLY if the question is related to Apna Video Call features. Otherwise, politely redirect using the rejection template.`
+Remember: Answer ONLY if the question is related to Apna Video Call features, and strictly follow ACTIVE USER UI LANGUAGE above.`
             }
           ]
         }
@@ -157,8 +173,7 @@ Remember: Answer ONLY if the question is related to Apna Video Call features. Ot
       const errorText = await response.text();
       console.error('❌ Gemini API Error Response:', {
         status: response.status,
-        statusText: response.statusText,
-        body: errorText.substring(0, 200)
+        statusText: response.statusText
       });
       
       // Handle specific Gemini API errors
@@ -195,10 +210,13 @@ Remember: Answer ONLY if the question is related to Apna Video Call features. Ot
       }
       
       if (response.status === 400) {
-        // Try to parse Gemini's error message for more details
+        // Try to parse Gemini's error message for classification without logging sensitive provider payloads
         try {
           const errorData = JSON.parse(errorText);
-          console.error('Gemini 400 Error details:', errorData);
+          console.error('Gemini 400 Error details:', {
+            code: errorData?.error?.code,
+            status: errorData?.error?.status
+          });
           const errMsg = errorData.error?.message || '';
 
           if (errMsg.toLowerCase().includes('api key')) {
@@ -241,7 +259,16 @@ Remember: Answer ONLY if the question is related to Apna Video Call features. Ot
       });
     }
 
-    const data = await response.json();
+    let data;
+    try {
+      data = await response.json();
+    } catch (parseErr) {
+      console.error('❌ Malformed JSON response from Gemini API:', redactSensitive(parseErr.message, GEMINI_API_KEY));
+      return res.status(503).json({
+        success: false,
+        message: 'Received unexpected response format from AI service. Please try again.'
+      });
+    }
     
     console.log('✓ Gemini response received, checking format...');
     
@@ -267,7 +294,7 @@ Remember: Answer ONLY if the question is related to Apna Video Call features. Ot
     }
     
     if (!aiResponse) {
-      console.error('❌ No valid response text extracted from Gemini:', JSON.stringify(data).substring(0, 300));
+      console.error('❌ No valid response text extracted from Gemini API response');
       return res.status(503).json({
         success: false,
         message: 'Received unexpected response format from AI service. Please try again.'
@@ -286,11 +313,10 @@ Remember: Answer ONLY if the question is related to Apna Video Call features. Ot
     });
 
   } catch (error) {
-    const sanitize = (str) => typeof str === 'string' ? str.replace(/key=[^&\s]+/gi, 'key=[REDACTED]') : str;
     console.error('❌ Chatbot controller error:', {
       name: error.name,
-      message: sanitize(error.message),
-      stack: sanitize(error.stack?.substring(0, 200))
+      message: redactSensitive(error.message, process.env.GEMINI_API_KEY),
+      stack: redactSensitive(error.stack?.substring(0, 200), process.env.GEMINI_API_KEY)
     });
     
     if (error.name === 'AbortError' || error.message === 'The operation was aborted') {

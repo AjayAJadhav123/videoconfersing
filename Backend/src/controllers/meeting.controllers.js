@@ -27,12 +27,26 @@ export const createMeeting = async (req, res) => {
             });
         }
 
-        // If private meeting, password is required
-        if (isPrivate && (!password || password.trim().length === 0)) {
-            return res.status(400).json({
-                success: false,
-                message: "Password is required for private meetings"
-            });
+        // Validate password if private meeting
+        if (isPrivate) {
+            if (!password) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Password is required for private meetings"
+                });
+            }
+            if (typeof password !== 'string') {
+                return res.status(400).json({
+                    success: false,
+                    message: "Password must be a string"
+                });
+            }
+            if (password.trim().length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Password is required for private meetings"
+                });
+            }
         }
 
         // Validate password if provided
@@ -155,6 +169,13 @@ export const validateMeetingAccess = async (req, res) => {
                 });
             }
 
+            if (typeof password !== 'string') {
+                return res.status(400).json({
+                    success: false,
+                    message: "Password must be a string"
+                });
+            }
+
             // Verify password
             const isPasswordValid = await meeting.verifyPassword(password);
             if (!isPasswordValid) {
@@ -273,6 +294,49 @@ export const endMeeting = async (req, res) => {
         res.status(500).json({
             success: false,
             message: "Failed to end meeting"
+        });
+    }
+};
+
+// Return STUN + environment-configured TURN ICE servers for authenticated users only
+export const getIceServers = async (req, res) => {
+    try {
+        const iceServers = [
+            { urls: "stun:stun.l.google.com:19302" },
+            { urls: "stun:stun1.l.google.com:19302" },
+            { urls: "stun:stun2.l.google.com:19302" },
+        ];
+
+        const rawTurnUrl = process.env.TURN_URL || process.env.TURN_SERVER_URL || "";
+        const turnUsername = (process.env.TURN_USERNAME || process.env.TURN_SERVER_USERNAME || "").trim();
+        const turnCredential = (process.env.TURN_CREDENTIAL || process.env.TURN_SERVER_CREDENTIAL || "").trim();
+
+        const turnUrls = rawTurnUrl
+            .split(",")
+            .map((u) => u.trim())
+            .filter(Boolean);
+
+        const turnConfigured = turnUrls.length > 0 && Boolean(turnUsername) && Boolean(turnCredential);
+        if (turnConfigured) {
+            iceServers.push({
+                urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
+                username: turnUsername,
+                credential: turnCredential,
+            });
+        }
+
+        res.set("Cache-Control", "no-store");
+        res.status(200).json({
+            success: true,
+            turnConfigured,
+            iceServers,
+            iceCandidatePoolSize: 10,
+        });
+    } catch (error) {
+        console.error("Get ICE servers error:", error.message);
+        res.status(500).json({
+            success: false,
+            message: "Failed to load ICE server configuration",
         });
     }
 };

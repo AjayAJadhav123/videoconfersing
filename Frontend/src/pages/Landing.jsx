@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
@@ -8,9 +9,8 @@ import '../styles/Landing.css';
 const FEATURES = [
   {
     id: 'hd-video',
-    title: 'HD Video Calls',
-    description:
-      'Crystal-clear WebRTC video and low-latency audio engineered for reliable face-to-face conversations across devices.',
+    titleKey: 'features.hdVideoTitle',
+    descKey: 'features.hdVideoDesc',
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <polygon points="23 7 16 12 23 17 23 7" />
@@ -20,9 +20,8 @@ const FEATURES = [
   },
   {
     id: 'screen-share',
-    title: 'Screen Sharing',
-    description:
-      'Present your entire screen, an application window, or a single browser tab smoothly with automatic camera restoration.',
+    titleKey: 'features.screenShareTitle',
+    descKey: 'features.screenShareDesc',
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
@@ -35,9 +34,8 @@ const FEATURES = [
   },
   {
     id: 'live-chat',
-    title: 'Live Chat',
-    description:
-      'Exchange real-time text messages inside any meeting room with instant delivery and persistent session history.',
+    titleKey: 'features.liveChatTitle',
+    descKey: 'features.liveChatDesc',
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -46,9 +44,8 @@ const FEATURES = [
   },
   {
     id: 'secure-meetings',
-    title: 'Secure Meetings',
-    description:
-      'Protected with JWT authentication, bcrypt password hashing, optional private meeting passcodes, and rate-limited endpoints.',
+    titleKey: 'features.secureMeetingsTitle',
+    descKey: 'features.secureMeetingsDesc',
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
@@ -61,36 +58,54 @@ const FEATURES = [
 const STEPS = [
   {
     step: '01',
-    title: 'Create Meeting',
-    description:
-      'Start an instant public room or lock down a private session with a meeting passcode in one click.',
+    titleKey: 'howItWorks.step1Title',
+    descKey: 'howItWorks.step1Desc',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="2" y="5" width="14" height="14" rx="2" />
+        <polygon points="16 10 22 6.5 22 17.5 16 14" />
+        <line x1="9" y1="9" x2="9" y2="15" />
+        <line x1="6" y1="12" x2="12" y2="12" />
+      </svg>
+    ),
   },
   {
     step: '02',
-    title: 'Share Link',
-    description:
-      'Copy your unique meeting code or URL and send it directly to teammates, classmates, or clients.',
+    titleKey: 'howItWorks.step2Title',
+    descKey: 'howItWorks.step2Desc',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+      </svg>
+    ),
   },
   {
     step: '03',
-    title: 'Join Instantly',
-    description:
-      'Connect from desktop, tablet, or mobile browser with live video, audio, chat, and screen sharing.',
+    titleKey: 'howItWorks.step3Title',
+    descKey: 'howItWorks.step3Desc',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
+      </svg>
+    ),
   },
 ];
 
 const PREVIEW_PARTICIPANTS = [
-  { id: 'p1', name: 'Aarav Sharma', initials: 'AS', speaking: true, muted: false, camOn: true, role: 'Host' },
-  { id: 'p2', name: 'Priya Nair', initials: 'PN', speaking: false, muted: false, camOn: true, role: 'Design' },
-  { id: 'p3', name: 'Rohan Verma', initials: 'RV', speaking: false, muted: true, camOn: true, role: 'Engineering' },
-  { id: 'p4', name: 'Sneha Patel', initials: 'SP', speaking: false, muted: false, camOn: false, role: 'Product' },
+  { id: 'p1', nameKey: 'preview.participants.p1Name', roleKey: 'preview.participants.p1Role', initials: 'AS', speaking: true, muted: false, camOn: true },
+  { id: 'p2', nameKey: 'preview.participants.p2Name', roleKey: 'preview.participants.p2Role', initials: 'PN', speaking: false, muted: false, camOn: true },
+  { id: 'p3', nameKey: 'preview.participants.p3Name', roleKey: 'preview.participants.p3Role', initials: 'RV', speaking: false, muted: true, camOn: true },
+  { id: 'p4', nameKey: 'preview.participants.p4Name', roleKey: 'preview.participants.p4Role', initials: 'SP', speaking: false, muted: false, camOn: false },
 ];
 
 const Landing = () => {
   const navigate = useNavigate();
+  const { t } = useTranslation('landing');
   const { isAuthenticated, createMeeting } = useAuth();
   const [meetingCode, setMeetingCode] = useState('');
   const [isStarting, setIsStarting] = useState(false);
+  const heroRef = useRef(null);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -100,7 +115,12 @@ const Landing = () => {
 
   useEffect(() => {
     const targets = document.querySelectorAll('.reveal-on-scroll');
-    if (typeof IntersectionObserver === 'undefined') {
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion || typeof IntersectionObserver === 'undefined') {
       targets.forEach((el) => el.classList.add('is-visible'));
       return;
     }
@@ -119,6 +139,56 @@ const Landing = () => {
 
     targets.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
+  }, []);
+
+  // Gentle GPU pointer parallax in Hero section via CSS custom properties (zero React re-renders)
+  useEffect(() => {
+    const heroEl = heroRef.current;
+    if (!heroEl || typeof window === 'undefined' || !window.matchMedia) return;
+
+    const pointerOk = window.matchMedia('(pointer: fine) and (prefers-reduced-motion: no-preference)');
+    let rafId = null;
+    let targetX = 0;
+    let targetY = 0;
+
+    const flush = () => {
+      rafId = null;
+      heroEl.style.setProperty('--mx', targetX.toFixed(3));
+      heroEl.style.setProperty('--my', targetY.toFixed(3));
+    };
+
+    const handleMove = (e) => {
+      if (!pointerOk.matches) return;
+      const rect = heroEl.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      targetX = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width - 0.5) * 2));
+      targetY = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height - 0.5) * 2));
+      if (!rafId) rafId = window.requestAnimationFrame(flush);
+    };
+
+    const handleLeave = () => {
+      targetX = 0;
+      targetY = 0;
+      if (!rafId) rafId = window.requestAnimationFrame(flush);
+    };
+
+    const handleMediaChange = () => {
+      if (!pointerOk.matches) {
+        targetX = 0;
+        targetY = 0;
+        if (!rafId) rafId = window.requestAnimationFrame(flush);
+      }
+    };
+
+    heroEl.addEventListener('mousemove', handleMove, { passive: true });
+    heroEl.addEventListener('mouseleave', handleLeave, { passive: true });
+    pointerOk.addEventListener?.('change', handleMediaChange);
+    return () => {
+      heroEl.removeEventListener('mousemove', handleMove);
+      heroEl.removeEventListener('mouseleave', handleLeave);
+      pointerOk.removeEventListener?.('change', handleMediaChange);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
   }, []);
 
   const handleStartMeeting = async () => {
@@ -156,26 +226,30 @@ const Landing = () => {
 
   return (
     <div className="landing-page">
-      <div className="landing-bg-mesh" aria-hidden="true" />
+      <div className="landing-bg-mesh" aria-hidden="true">
+        <span className="bg-orb bg-orb-1" />
+        <span className="bg-orb bg-orb-2" />
+        <span className="bg-orb bg-orb-3" />
+        <span className="bg-grid-glow" />
+      </div>
       <Navbar />
 
       <main className="landing-main">
         {/* Hero Section */}
-        <section className="hero-section">
+        <section className="hero-section" ref={heroRef}>
           <div className="hero-grid">
             <div className="hero-copy">
               <div className="hero-pill">
                 <span className="hero-pill-dot" />
-                <span>Real-time WebRTC Video Collaboration</span>
+                <span>{t('heroPill')}</span>
               </div>
 
               <h1 className="hero-title">
-                Connect. Collaborate. <span className="hero-title-accent">Communicate.</span>
+                {t('heroTitleLine')} <span className="hero-title-accent">{t('heroTitleAccent')}</span>
               </h1>
 
               <p className="hero-description">
-                Apna Video Call brings HD video meetings, seamless screen sharing, live room chat,
-                and private meeting controls together in one fast, browser-native workspace.
+                {t('heroDescription')}
               </p>
 
               <div className="hero-actions">
@@ -185,37 +259,38 @@ const Landing = () => {
                   onClick={handleStartMeeting}
                   disabled={isStarting}
                 >
-                  {isStarting ? 'Starting...' : 'Start Meeting'}
+                  {isStarting ? t('starting') : t('startMeeting')}
                 </button>
 
                 <form className="join-inline-form" onSubmit={handleJoinMeeting}>
                   <input
                     type="text"
                     className="join-code-input"
-                    placeholder="Enter meeting code"
-                    aria-label="Meeting code"
+                    placeholder={t('meetingCodePlaceholder')}
+                    aria-label={t('meetingCodeAria')}
                     value={meetingCode}
                     onChange={(e) => setMeetingCode(e.target.value)}
                     maxLength={20}
                   />
                   <button type="submit" className="cta-secondary">
-                    Join Meeting
+                    {t('joinMeeting')}
                   </button>
                 </form>
               </div>
 
               <div className="hero-highlights">
-                <span>HD Video &amp; Audio</span>
+                <span>{t('highlights.hdVideoAudio')}</span>
                 <span className="highlight-sep" aria-hidden="true" />
-                <span>Instant Screen Share</span>
+                <span>{t('highlights.instantScreenShare')}</span>
                 <span className="highlight-sep" aria-hidden="true" />
-                <span>JWT &amp; Passcode Security</span>
+                <span>{t('highlights.security')}</span>
               </div>
             </div>
 
             {/* Animated Video Meeting Preview */}
-            <div className="hero-preview-wrap" aria-label="Interactive meeting preview">
-              <div className="preview-window">
+            <div className="hero-preview-wrap" aria-label={t('preview.ariaLabel')}>
+              <div className="hero-preview-parallax">
+                <div className="preview-window">
                 <div className="preview-topbar">
                   <div className="preview-dots" aria-hidden="true">
                     <span />
@@ -224,9 +299,9 @@ const Landing = () => {
                   </div>
                   <div className="preview-room-pill">
                     <span className="live-indicator" />
-                    <span>Apna Meeting Room</span>
+                    <span>{t('preview.roomTitle')}</span>
                   </div>
-                  <span className="preview-lock-badge">Encrypted</span>
+                  <span className="preview-lock-badge">{t('preview.encrypted')}</span>
                 </div>
 
                 <div className="preview-participants-grid">
@@ -248,21 +323,21 @@ const Landing = () => {
 
                       <div className="preview-tile-footer">
                         <div className="preview-tile-name">
-                          <span>{participant.name}</span>
-                          <small>{participant.role}</small>
+                          <span>{t(participant.nameKey)}</span>
+                          <small>{t(participant.roleKey)}</small>
                         </div>
                         <div className="preview-tile-icons">
                           <span
                             className={`mini-status-badge ${participant.muted ? 'is-off' : 'is-on'}`}
-                            title={participant.muted ? 'Microphone muted' : 'Microphone active'}
+                            title={participant.muted ? t('preview.micMutedTitle') : t('preview.micActiveTitle')}
                           >
-                            {participant.muted ? 'Muted' : 'Mic'}
+                            {participant.muted ? t('preview.muted') : t('preview.mic')}
                           </span>
                           <span
                             className={`mini-status-badge ${participant.camOn ? 'is-on' : 'is-off'}`}
-                            title={participant.camOn ? 'Camera on' : 'Camera off'}
+                            title={participant.camOn ? t('preview.camOnTitle') : t('preview.camOffTitle')}
                           >
-                            {participant.camOn ? 'Cam' : 'Off'}
+                            {participant.camOn ? t('preview.cam') : t('preview.off')}
                           </span>
                         </div>
                       </div>
@@ -271,12 +346,13 @@ const Landing = () => {
                 </div>
 
                 <div className="preview-controls-bar" aria-hidden="true">
-                  <span className="preview-ctrl-btn">Mic</span>
-                  <span className="preview-ctrl-btn">Camera</span>
-                  <span className="preview-ctrl-btn is-accent">Share Screen</span>
-                  <span className="preview-ctrl-btn">Chat</span>
-                  <span className="preview-ctrl-btn is-danger">Leave</span>
+                  <span className="preview-ctrl-btn">{t('preview.ctrlMic')}</span>
+                  <span className="preview-ctrl-btn">{t('preview.ctrlCamera')}</span>
+                  <span className="preview-ctrl-btn is-accent">{t('preview.ctrlShare')}</span>
+                  <span className="preview-ctrl-btn">{t('preview.ctrlChat')}</span>
+                  <span className="preview-ctrl-btn is-danger">{t('preview.ctrlLeave')}</span>
                 </div>
+              </div>
               </div>
             </div>
           </div>
@@ -285,19 +361,23 @@ const Landing = () => {
         {/* Features Section */}
         <section id="features" className="saas-section reveal-on-scroll">
           <div className="section-header">
-            <span className="section-eyebrow">Built for Modern Teams</span>
-            <h2 className="section-title">Everything you need for clear remote collaboration</h2>
+            <span className="section-eyebrow">{t('features.eyebrow')}</span>
+            <h2 className="section-title">{t('features.title')}</h2>
             <p className="section-subtitle">
-              Designed for speed, stability, and security across desktop, tablet, and mobile browsers.
+              {t('features.subtitle')}
             </p>
           </div>
 
           <div className="features-grid">
-            {FEATURES.map((feature) => (
-              <article key={feature.id} className="feature-card">
+            {FEATURES.map((feature, index) => (
+              <article
+                key={feature.id}
+                className="feature-card"
+                style={{ '--card-index': index }}
+              >
                 <div className="feature-icon-box">{feature.icon}</div>
-                <h3>{feature.title}</h3>
-                <p>{feature.description}</p>
+                <h3>{t(feature.titleKey)}</h3>
+                <p>{t(feature.descKey)}</p>
               </article>
             ))}
           </div>
@@ -306,16 +386,26 @@ const Landing = () => {
         {/* How It Works Section */}
         <section id="how-it-works" className="saas-section reveal-on-scroll">
           <div className="section-header">
-            <span className="section-eyebrow">How It Works</span>
-            <h2 className="section-title">From link to live video in three simple steps</h2>
+            <span className="section-eyebrow">{t('howItWorks.eyebrow')}</span>
+            <h2 className="section-title">{t('howItWorks.title')}</h2>
           </div>
 
           <div className="steps-grid">
-            {STEPS.map((item) => (
-              <div key={item.step} className="step-card">
-                <span className="step-number">{item.step}</span>
-                <h3>{item.title}</h3>
-                <p>{item.description}</p>
+            <div className="steps-track" aria-hidden="true">
+              <span className="steps-track-fill" />
+            </div>
+            {STEPS.map((item, index) => (
+              <div
+                key={item.step}
+                className="step-card"
+                style={{ '--step-index': index }}
+              >
+                <div className="step-card-top">
+                  <span className="step-number">{item.step}</span>
+                  <span className="step-icon-ring" aria-hidden="true">{item.icon}</span>
+                </div>
+                <h3>{t(item.titleKey)}</h3>
+                <p>{t(item.descKey)}</p>
               </div>
             ))}
           </div>
@@ -325,10 +415,8 @@ const Landing = () => {
         <section className="cta-banner-section reveal-on-scroll">
           <div className="cta-banner-card">
             <div className="cta-banner-copy">
-              <h2>Ready to host your next meeting?</h2>
-              <p>
-                Sign in to launch a secure room, invite participants in seconds, and collaborate without friction.
-              </p>
+              <h2>{t('ctaBanner.title')}</h2>
+              <p>{t('ctaBanner.description')}</p>
             </div>
             <div className="cta-banner-actions">
               <button
@@ -336,14 +424,14 @@ const Landing = () => {
                 className="cta-primary"
                 onClick={handleStartMeeting}
               >
-                Start Meeting
+                {t('ctaBanner.startMeeting')}
               </button>
               <button
                 type="button"
                 className="cta-outline"
                 onClick={() => navigate('/authentication')}
               >
-                Login / Sign Up
+                {t('ctaBanner.loginSignUp')}
               </button>
             </div>
           </div>

@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
+import LanguageSelector from '../components/LanguageSelector';
 import '../styles/home.css';
 
 const Home = () => {
+  const { t } = useTranslation(['home', 'common']);
   const [meetingCode, setMeetingCode] = useState('');
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [showJoinDialog, setShowJoinDialog] = useState(false);
@@ -25,13 +28,12 @@ const Home = () => {
       
       if (result.success) {
         const newMeetingCode = result.meeting.meetingCode;
-        addToActivity(newMeetingCode);
         navigate(`/meeting/${newMeetingCode}`);
       } else {
-        setError(result.error || 'Failed to create meeting');
+        setError(result.error || t('home:errors.createFailed'));
       }
     } catch (err) {
-      setError('Failed to create meeting');
+      setError(t('home:errors.createFailed'));
     } finally {
       setLoading(false);
     }
@@ -41,7 +43,7 @@ const Home = () => {
     e.preventDefault();
     
     if (!meetingCode.trim()) {
-      setError('Please enter a meeting code');
+      setError(t('home:errors.enterCode'));
       return;
     }
 
@@ -52,7 +54,7 @@ const Home = () => {
       // Validate meeting code format
       const sanitizedCode = meetingCode.trim().toUpperCase();
       if (!/^[A-Z0-9]{4,20}$/.test(sanitizedCode)) {
-        setError('Invalid meeting code format');
+        setError(t('home:errors.invalidCodeFormat'));
         setLoading(false);
         return;
       }
@@ -65,13 +67,13 @@ const Home = () => {
         navigate(`/meeting/${sanitizedCode}`);
       } else if (result.requiresPassword && !joinPassword) {
         // Show password input
-        setError('This meeting requires a password');
+        setError(t('home:errors.requiresPassword'));
         setShowJoinDialog(true);
       } else {
-        setError(result.error || 'Failed to join meeting');
+        setError(result.error || t('home:errors.joinFailed'));
       }
     } catch (err) {
-      setError('Failed to join meeting');
+      setError(t('home:errors.joinFailed'));
     } finally {
       setLoading(false);
     }
@@ -98,33 +100,34 @@ const Home = () => {
   };
 
   const handleLogout = () => {
-    logout();
     navigate('/');
+    logout();
   };
 
   return (
     <div className="home-container">
       <nav className="navbar">
         <div className="nav-brand">
-          <img src="/apna-logo.svg" alt="Apna Video Call" className="nav-logo" onError={(e) => { e.target.style.display = 'none'; }} />
+          <img src="/apna-logo.svg" alt={t('common:appName')} className="nav-logo" onError={(e) => { e.target.style.display = 'none'; }} />
         </div>
         <div className="nav-menu">
           <button 
             className="nav-link"
             onClick={() => navigate('/home')}
           >
-            Home
+            {t('common:home')}
           </button>
           <button 
             className="nav-link"
             onClick={() => navigate('/history')}
           >
-            History
+            {t('common:history')}
           </button>
+          <LanguageSelector variant="dark" compact />
           <div className="user-menu">
             <span className="user-name">{user?.username}</span>
             <button className="btn btn-logout" onClick={handleLogout}>
-              Logout
+              {t('common:logout')}
             </button>
           </div>
         </div>
@@ -132,30 +135,30 @@ const Home = () => {
 
       <div className="home-content">
         <div className="home-hero">
-          <h1>Start Your Meeting</h1>
-          <p>Create or join a meeting with a single click</p>
+          <h1>{t('home:title')}</h1>
+          <p>{t('home:subtitle')}</p>
           
           <div className="meeting-options">
             <div className="option-card">
               <div className="option-icon">📹</div>
-              <h3>New Meeting</h3>
-              <p>Create a new meeting room instantly</p>
+              <h3>{t('home:newMeetingTitle')}</h3>
+              <p>{t('home:newMeetingDesc')}</p>
               <button 
                 className="btn btn-primary"
                 onClick={openCreateDialog}
               >
-                Create Meeting
+                {t('home:createMeetingBtn')}
               </button>
             </div>
 
             <div className="option-card">
               <div className="option-icon">🔗</div>
-              <h3>Join Meeting</h3>
-              <p>Enter a meeting code to join</p>
+              <h3>{t('home:joinMeetingTitle')}</h3>
+              <p>{t('home:joinMeetingDesc')}</p>
               <form onSubmit={handleJoinMeeting} className="join-form">
                 <input
                   type="text"
-                  placeholder="Enter meeting code"
+                  placeholder={t('home:enterCodePlaceholder')}
                   value={meetingCode}
                   onChange={(e) => setMeetingCode(e.target.value.toUpperCase())}
                   className="meeting-input"
@@ -165,7 +168,7 @@ const Home = () => {
                   className="btn btn-secondary"
                   disabled={!meetingCode.trim()}
                 >
-                  Join
+                  {t('home:joinBtn')}
                 </button>
               </form>
             </div>
@@ -173,27 +176,27 @@ const Home = () => {
         </div>
 
         <div className="home-features">
-          <h2>Features</h2>
+          <h2>{t('home:featuresHeading')}</h2>
           <div className="features-grid">
             <div className="feature-item">
               <span className="feature-emoji">🎥</span>
-              <h4>HD Video</h4>
-              <p>High-quality video streaming</p>
+              <h4>{t('home:hdVideoTitle')}</h4>
+              <p>{t('home:hdVideoDesc')}</p>
             </div>
             <div className="feature-item">
               <span className="feature-emoji">🎤</span>
-              <h4>Clear Audio</h4>
-              <p>Crystal clear audio communication</p>
+              <h4>{t('home:clearAudioTitle')}</h4>
+              <p>{t('home:clearAudioDesc')}</p>
             </div>
             <div className="feature-item">
               <span className="feature-emoji">💬</span>
-              <h4>Live Chat</h4>
-              <p>Real-time messaging during calls</p>
+              <h4>{t('home:liveChatTitle')}</h4>
+              <p>{t('home:liveChatDesc')}</p>
             </div>
             <div className="feature-item">
               <span className="feature-emoji">📱</span>
-              <h4>Responsive</h4>
-              <p>Works on all devices</p>
+              <h4>{t('home:responsiveTitle')}</h4>
+              <p>{t('home:responsiveDesc')}</p>
             </div>
           </div>
         </div>
@@ -204,8 +207,8 @@ const Home = () => {
         <div className="modal-overlay" onClick={closeCreateDialog}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>Create New Meeting</h2>
-              <button className="modal-close" onClick={closeCreateDialog}>×</button>
+              <h2>{t('home:createModal.title')}</h2>
+              <button className="modal-close" onClick={closeCreateDialog} aria-label={t('common:close')}>×</button>
             </div>
             <div className="modal-body">
               <div className="form-group">
@@ -215,24 +218,24 @@ const Home = () => {
                     checked={isPrivate}
                     onChange={(e) => setIsPrivate(e.target.checked)}
                   />
-                  <span>Private Meeting (Password Protected)</span>
+                  <span>{t('home:createModal.privateCheckbox')}</span>
                 </label>
               </div>
               
               {isPrivate && (
                 <div className="form-group">
-                  <label htmlFor="password">Meeting Password</label>
+                  <label htmlFor="password">{t('home:createModal.passwordLabel')}</label>
                   <input
                     id="password"
                     type="password"
-                    placeholder="Enter password (4-50 characters)"
+                    placeholder={t('home:createModal.passwordPlaceholder')}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="form-input"
                     minLength={4}
                     maxLength={50}
                   />
-                  <small className="form-hint">Only people with the password can join</small>
+                  <small className="form-hint">{t('home:createModal.hint')}</small>
                 </div>
               )}
               
@@ -240,14 +243,14 @@ const Home = () => {
             </div>
             <div className="modal-footer">
               <button className="btn btn-secondary" onClick={closeCreateDialog}>
-                Cancel
+                {t('common:cancel')}
               </button>
               <button 
                 className="btn btn-primary" 
                 onClick={handleCreateMeeting}
                 disabled={loading || (isPrivate && (!password || password.length < 4))}
               >
-                {loading ? 'Creating...' : 'Create Meeting'}
+                {loading ? t('home:createModal.creating') : t('home:createModal.confirm')}
               </button>
             </div>
           </div>
@@ -259,17 +262,17 @@ const Home = () => {
         <div className="modal-overlay" onClick={closeJoinDialog}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>Private Meeting</h2>
-              <button className="modal-close" onClick={closeJoinDialog}>×</button>
+              <h2>{t('home:joinModal.title')}</h2>
+              <button className="modal-close" onClick={closeJoinDialog} aria-label={t('common:close')}>×</button>
             </div>
             <div className="modal-body">
-              <p>This meeting is password protected</p>
+              <p>{t('home:joinModal.description')}</p>
               <div className="form-group">
-                <label htmlFor="joinPassword">Enter Password</label>
+                <label htmlFor="joinPassword">{t('home:joinModal.passwordLabel')}</label>
                 <input
                   id="joinPassword"
                   type="password"
-                  placeholder="Meeting password"
+                  placeholder={t('home:joinModal.passwordPlaceholder')}
                   value={joinPassword}
                   onChange={(e) => setJoinPassword(e.target.value)}
                   className="form-input"
@@ -284,14 +287,14 @@ const Home = () => {
             </div>
             <div className="modal-footer">
               <button className="btn btn-secondary" onClick={closeJoinDialog}>
-                Cancel
+                {t('common:cancel')}
               </button>
               <button 
                 className="btn btn-primary" 
                 onClick={handleJoinMeeting}
                 disabled={loading || !joinPassword.trim()}
               >
-                {loading ? 'Joining...' : 'Join Meeting'}
+                {loading ? t('home:joinModal.joining') : t('home:joinModal.confirm')}
               </button>
             </div>
           </div>
