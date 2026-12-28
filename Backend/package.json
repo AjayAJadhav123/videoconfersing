@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "nodemon src/app.js",
     "start": "node src/app.js",
-    "production": "pm2 start src/app.js --name videocall-backend"
+    "production": "pm2 start src/app.js --name videocall-backend",
+    "validate:prod": "node scripts/validate-production.mjs"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
