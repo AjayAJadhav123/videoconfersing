@@ -1,12 +1,13 @@
+import crypto from "crypto";
 import { Meeting } from "../models/meeting.model.js";
 import { User } from "../models/user.model.js";
 
-// Generate a secure meeting code
+// Generate a cryptographically random meeting code
 const generateMeetingCode = () => {
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     let code = '';
     for (let i = 0; i < 10; i++) {
-        code += chars.charAt(Math.floor(Math.random() * chars.length));
+        code += chars.charAt(crypto.randomInt(0, chars.length));
     }
     return code;
 };
@@ -116,7 +117,7 @@ export const createMeeting = async (req, res) => {
         console.error("Create meeting error:", error);
         res.status(500).json({
             success: false,
-            message: `Error creating meeting: ${error.message}`
+            message: "Failed to create meeting"
         });
     }
 };
@@ -187,7 +188,7 @@ export const validateMeetingAccess = async (req, res) => {
         console.error("Validate meeting access error:", error);
         res.status(500).json({
             success: false,
-            message: `Error validating access: ${error.message}`
+            message: "Failed to validate meeting access"
         });
     }
 };
@@ -197,14 +198,15 @@ export const getMeetingInfo = async (req, res) => {
     try {
         const { meetingCode } = req.params;
 
-        if (!meetingCode) {
+        if (!meetingCode || typeof meetingCode !== 'string') {
             return res.status(400).json({
                 success: false,
-                message: "Meeting code is required"
+                message: "Meeting code is required and must be a string"
             });
         }
 
-        const meeting = await Meeting.findOne({ meetingCode, isActive: true });
+        const sanitizedCode = meetingCode.trim().toUpperCase();
+        const meeting = await Meeting.findOne({ meetingCode: sanitizedCode, isActive: true });
         
         if (!meeting) {
             return res.status(404).json({
@@ -229,7 +231,7 @@ export const getMeetingInfo = async (req, res) => {
         console.error("Get meeting info error:", error);
         res.status(500).json({
             success: false,
-            message: `Error getting meeting info: ${error.message}`
+            message: "Failed to get meeting info"
         });
     }
 };
@@ -270,7 +272,7 @@ export const endMeeting = async (req, res) => {
         console.error("End meeting error:", error);
         res.status(500).json({
             success: false,
-            message: `Error ending meeting: ${error.message}`
+            message: "Failed to end meeting"
         });
     }
 };

@@ -56,8 +56,8 @@ export const validateRegister = (req, res, next) => {
         });
     }
 
-    // Sanitize inputs
-    req.body.name = name.trim();
+    // Sanitize inputs against XSS
+    req.body.name = sanitizeString(name);
     req.body.username = username.trim().toLowerCase();
     
     next();

@@ -24,6 +24,7 @@ function AppContent() {
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/auth" element={<Authentication />} />
+        <Route path="/authentication" element={<Authentication />} />
         <Route path="/home" element={<ProtectedHome />} />
         <Route path="/history" element={<ProtectedHistory />} />
         <Route path="/meeting/:meetingId" element={<ProtectedVideoMeet />} />

@@ -39,12 +39,26 @@
 }
 
 .navbar-logo {
-  height: 42px;
-  width: auto;
-  max-width: 220px;
+  height: 38px;
+  width: 38px;
   object-fit: contain;
+  flex-shrink: 0;
   transition: all 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
   filter: brightness(1) drop-shadow(0 2px 4px rgba(102, 126, 234, 0.1));
+}
+
+.navbar-logo-fallback {
+  height: 38px;
+  width: 38px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #6366f1 0%, #7c3aed 100%);
+  color: #ffffff;
+  font-size: 0.9rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .navbar-brand:hover .navbar-logo {
@@ -53,11 +67,12 @@
 }
 
 .navbar-brand-text {
-  font-size: 1.1rem;
+  font-size: 1rem;
   font-weight: 700;
   color: #ffffff;
-  letter-spacing: -0.5px;
-  display: none;
+  letter-spacing: -0.3px;
+  display: inline;
+  white-space: nowrap;
   transition: all 0.3s ease;
 }
 
@@ -67,7 +82,7 @@
 
 @media (min-width: 1024px) {
   .navbar-brand-text {
-    display: inline;
+    font-size: 1.12rem;
   }
 }
 
@@ -143,8 +158,9 @@
 
 .dropdown-menu {
   position: absolute;
-  top: calc(100% + 10px);
+  top: 100%;
   left: 0;
+  margin-top: 6px;
   background: linear-gradient(135deg, #1a1f2e 0%, #0d1117 100%);
   border: 1px solid rgba(102, 126, 234, 0.3);
   border-radius: 10px;
@@ -152,8 +168,18 @@
   min-width: 200px;
   padding: 8px 0;
   animation: dropdownSlideIn 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
-  z-index: 1001;
+  z-index: 1005;
+  pointer-events: auto;
   backdrop-filter: blur(10px);
+}
+
+.dropdown-menu::before {
+  content: '';
+  position: absolute;
+  top: -10px;
+  left: 0;
+  right: 0;
+  height: 10px;
 }
 
 @keyframes dropdownSlideIn {

@@ -57,6 +57,7 @@ const Navbar = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [openDropdown, setOpenDropdown] = useState(null);
   const [selectedLanguage, setSelectedLanguage] = useState('English');
+  const [logoFailed, setLogoFailed] = useState(false);
   const dropdownRef = useRef(null);
 
   const languages = [
@@ -143,7 +144,7 @@ const Navbar = () => {
   };
 
   return (
-    <nav className="navbar">
+    <nav className="navbar" ref={dropdownRef}>
       <div className="navbar-container">
         {/* Logo and Brand */}
         <div
@@ -153,7 +154,16 @@ const Navbar = () => {
             closeDropdown();
           }}
         >
-          <img src="/apna-logo.png" alt="Apna Video Call" className="navbar-logo" />
+          {!logoFailed ? (
+            <img
+              src="/apna-logo.svg"
+              alt="Apna Video Call"
+              className="navbar-logo"
+              onError={() => setLogoFailed(true)}
+            />
+          ) : (
+            <span className="navbar-logo-fallback" aria-hidden="true">AV</span>
+          )}
           <span className="navbar-brand-text">Apna Video Call</span>
         </div>
 
@@ -162,11 +172,15 @@ const Navbar = () => {
           {/* Products Dropdown */}
           <div
             className="navbar-dropdown"
-            onMouseEnter={() => toggleDropdown('products')}
+            onMouseEnter={() => setOpenDropdown('products')}
             onMouseLeave={() => setOpenDropdown(null)}
-            ref={openDropdown === 'products' ? dropdownRef : null}
           >
-            <button className="navbar-link">
+            <button
+              type="button"
+              className="navbar-link"
+              aria-expanded={openDropdown === 'products'}
+              onClick={() => toggleDropdown('products')}
+            >
               Products
               <Icons.ChevronDown className="dropdown-icon" />
             </button>
@@ -174,9 +188,13 @@ const Navbar = () => {
               <div className="dropdown-menu">
                 {dropdowns.products.map((item, index) => (
                   <button
+                    type="button"
                     key={index}
                     className="dropdown-item"
-                    onClick={() => handleNavClick(item.href)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleNavClick(item.href);
+                    }}
                   >
                     {item.label}
                   </button>
@@ -188,10 +206,15 @@ const Navbar = () => {
           {/* AI Dropdown */}
           <div
             className="navbar-dropdown"
-            onMouseEnter={() => toggleDropdown('ai')}
+            onMouseEnter={() => setOpenDropdown('ai')}
             onMouseLeave={() => setOpenDropdown(null)}
           >
-            <button className="navbar-link">
+            <button
+              type="button"
+              className="navbar-link"
+              aria-expanded={openDropdown === 'ai'}
+              onClick={() => toggleDropdown('ai')}
+            >
               AI
               <Icons.ChevronDown className="dropdown-icon" />
             </button>
@@ -199,9 +222,13 @@ const Navbar = () => {
               <div className="dropdown-menu">
                 {dropdowns.ai.map((item, index) => (
                   <button
+                    type="button"
                     key={index}
                     className="dropdown-item"
-                    onClick={() => handleNavClick(item.href)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleNavClick(item.href);
+                    }}
                   >
                     {item.label}
                   </button>
@@ -213,10 +240,15 @@ const Navbar = () => {
           {/* Solutions Dropdown */}
           <div
             className="navbar-dropdown"
-            onMouseEnter={() => toggleDropdown('solutions')}
+            onMouseEnter={() => setOpenDropdown('solutions')}
             onMouseLeave={() => setOpenDropdown(null)}
           >
-            <button className="navbar-link">
+            <button
+              type="button"
+              className="navbar-link"
+              aria-expanded={openDropdown === 'solutions'}
+              onClick={() => toggleDropdown('solutions')}
+            >
               Solutions
               <Icons.ChevronDown className="dropdown-icon" />
             </button>
@@ -224,9 +256,13 @@ const Navbar = () => {
               <div className="dropdown-menu">
                 {dropdowns.solutions.map((item, index) => (
                   <button
+                    type="button"
                     key={index}
                     className="dropdown-item"
-                    onClick={() => handleNavClick(item.href)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleNavClick(item.href);
+                    }}
                   >
                     {item.label}
                   </button>
@@ -242,10 +278,15 @@ const Navbar = () => {
             {/* Meet Dropdown */}
             <div
               className="navbar-dropdown"
-              onMouseEnter={() => toggleDropdown('meet')}
+              onMouseEnter={() => setOpenDropdown('meet')}
               onMouseLeave={() => setOpenDropdown(null)}
             >
-              <button className="navbar-link">
+              <button
+                type="button"
+                className="navbar-link"
+                aria-expanded={openDropdown === 'meet'}
+                onClick={() => toggleDropdown('meet')}
+              >
                 Meet
                 <Icons.ChevronDown className="dropdown-icon" />
               </button>
@@ -253,11 +294,14 @@ const Navbar = () => {
                 <div className="dropdown-menu dropdown-menu-right">
                   {dropdowns.meet.map((item, index) => (
                     <button
+                      type="button"
                       key={index}
                       className="dropdown-item"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         if (item.action) {
                           item.action();
+                          closeDropdown();
                         } else {
                           handleNavClick(item.href);
                         }
@@ -271,17 +315,22 @@ const Navbar = () => {
             </div>
 
             {/* Support (using FloatingChatbot) */}
-            <button className="navbar-link" onClick={() => navigate('/home')}>
+            <button type="button" className="navbar-link" onClick={() => handleNavClick('/home')}>
               Support
             </button>
 
             {/* Language Selector */}
             <div
               className="navbar-dropdown"
-              onMouseEnter={() => toggleDropdown('language')}
+              onMouseEnter={() => setOpenDropdown('language')}
               onMouseLeave={() => setOpenDropdown(null)}
             >
-              <button className="navbar-link navbar-language-btn">
+              <button
+                type="button"
+                className="navbar-link navbar-language-btn"
+                aria-expanded={openDropdown === 'language'}
+                onClick={() => toggleDropdown('language')}
+              >
                 <Icons.Globe className="language-globe-icon" />
                 {selectedLanguage}
                 <Icons.ChevronDown className="dropdown-icon" />
@@ -290,9 +339,13 @@ const Navbar = () => {
                 <div className="dropdown-menu dropdown-menu-right">
                   {languages.map((lang, index) => (
                     <button
+                      type="button"
                       key={index}
                       className={`dropdown-item ${selectedLanguage === lang.name ? 'selected' : ''}`}
-                      onClick={() => handleLanguageChange(lang.name)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleLanguageChange(lang.name);
+                      }}
                     >
                       {lang.name}
                       {selectedLanguage === lang.name && (

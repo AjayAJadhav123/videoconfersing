@@ -52,11 +52,11 @@ const Footer = () => {
     {
       title: 'Features',
       links: [
-        { label: 'Video Meetings', href: '#' },
-        { label: 'Screen Sharing', href: '#' },
-        { label: 'Live Chat', href: '#' },
-        { label: 'AI Transcription', href: '#' },
-        { label: 'AI Chatbot', href: '#' },
+        { label: 'Video Meetings', href: '#features' },
+        { label: 'Screen Sharing', href: '#features' },
+        { label: 'Live Chat', href: '#features' },
+        { label: 'How It Works', href: '#how-it-works' },
+        { label: 'Secure Meetings', href: '#features' },
       ],
     },
     {
@@ -101,7 +101,7 @@ const Footer = () => {
           {/* Left Section: Brand and Contact */}
           <div className="footer-left-section">
             <div className="footer-brand">
-              <img src="/apna-logo.png" alt="Apna Video Call" className="footer-logo" />
+              <img src="/apna-logo.svg" alt="Apna Video Call" className="footer-logo" onError={(e) => { e.target.style.display = 'none'; }} />
               <div className="footer-brand-info">
                 <h3 className="footer-brand-name">Apna Video Call</h3>
                 <p className="footer-tagline">Connect Anytime, Anywhere</p>

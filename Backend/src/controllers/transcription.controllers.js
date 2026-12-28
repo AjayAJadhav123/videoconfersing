@@ -13,11 +13,11 @@ export const startTranscription = async (req, res) => {
 
         console.log('Start transcription request:', { meetingCode, userId, username, user: req.user });
 
-        // Validate meeting code
-        if (!meetingCode) {
+        // Validate meeting code as strict string to prevent NoSQL operator injection
+        if (!meetingCode || typeof meetingCode !== 'string') {
             return res.status(400).json({
                 success: false,
-                message: 'Meeting code is required'
+                message: 'Meeting code is required and must be a string'
             });
         }
 
@@ -125,11 +125,14 @@ export const addSegment = async (req, res) => {
         const { meetingCode, speaker, speakerId, text, confidence } = req.body;
         const userId = req.user?.userId || req.user?._id; // From JWT middleware (decoded token)
 
-        // Validate required fields
-        if (!meetingCode || !speaker || !speakerId || !text) {
+        // Validate required fields as strict strings to prevent NoSQL operator injection
+        if (typeof meetingCode !== 'string' || !meetingCode.trim() ||
+            typeof speaker !== 'string' || !speaker.trim() ||
+            typeof speakerId !== 'string' || !speakerId.trim() ||
+            typeof text !== 'string' || !text.trim()) {
             return res.status(400).json({
                 success: false,
-                message: 'Meeting code, speaker, speakerId, and text are required'
+                message: 'Meeting code, speaker, speakerId, and text are required strings'
             });
         }
 
@@ -207,10 +210,10 @@ export const stopTranscription = async (req, res) => {
         const { meetingCode } = req.body;
         const userId = req.user?.userId || req.user?._id; // From JWT middleware (decoded token)
 
-        if (!meetingCode) {
+        if (!meetingCode || typeof meetingCode !== 'string') {
             return res.status(400).json({
                 success: false,
-                message: 'Meeting code is required'
+                message: 'Meeting code is required and must be a string'
             });
         }
 

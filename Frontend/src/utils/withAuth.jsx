@@ -9,7 +9,7 @@ const withAuth = (Component) => {
 
     useEffect(() => {
       if (!loading && !isAuthenticated) {
-        navigate('/auth', { replace: true });
+        navigate('/authentication', { replace: true });
       }
     }, [isAuthenticated, loading, navigate]);
 

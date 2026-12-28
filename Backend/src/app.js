@@ -1,3 +1,6 @@
+import dotenv from "dotenv";
+dotenv.config();
+
 import express from "express";
 import { createServer } from "http";
 import mongoose from "mongoose";
@@ -10,6 +13,14 @@ import chatbotRoutes from "./routes/chatbot.routes.js";
 import transcriptionRoutes from "./routes/transcription.routes.js";
 
 const app = express();
+app.disable('x-powered-by');
+
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+});
 const server = createServer(app);
 const io = connectToSocket(server);
 
@@ -17,21 +28,42 @@ app.set("port", (process.env.PORT || 8080));
 
 // CORS configuration - restrict to specific origins in production
 const allowedOrigins = process.env.ALLOWED_ORIGINS 
-    ? process.env.ALLOWED_ORIGINS.split(',')
+    ? process.env.ALLOWED_ORIGINS.split(',').map(origin => origin.trim())
     : ['http://localhost:3000', 'http://127.0.0.1:3000'];
+
+console.log('✓ Allowed CORS origins configured:', allowedOrigins);
 
 app.use(cors({
     origin: function (origin, callback) {
-        // Allow requests with no origin (like mobile apps or curl)
-        if (!origin) return callback(null, true);
-        
-        if (allowedOrigins.indexOf(origin) === -1) {
-            const msg = 'The CORS policy for this site does not allow access from the specified Origin.';
-            return callback(new Error(msg), false);
+        // Allow requests with no origin (like mobile apps, curl, Socket.IO polling)
+        if (!origin) {
+            console.log('✓ CORS: Allowing request with no origin (likely Socket.IO polling or server request)');
+            return callback(null, true);
         }
-        return callback(null, true);
+        
+        // Check if origin is allowed (plus any localhost/127.0.0.1 port in development)
+        const isDevLocalhost = process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin.trim());
+        const isAllowed = isDevLocalhost || allowedOrigins.some(allowed => {
+            const cleanOrigin = origin.toLowerCase().trim();
+            const cleanAllowed = allowed.toLowerCase().trim();
+            return cleanOrigin === cleanAllowed;
+        });
+        
+        if (isAllowed) {
+            console.log('✓ CORS: Origin allowed:', origin);
+            return callback(null, true);
+        } else {
+            console.warn('❌ CORS: Origin blocked:', origin);
+            const err = new Error('The CORS policy for this site does not allow access from the specified Origin.');
+            err.status = 403;
+            return callback(err, false);
+        }
     },
-    credentials: true
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    exposedHeaders: ['Content-Type', 'Authorization'],
+    maxAge: 86400 // 24 hours
 }));
 
 app.use(express.json({ limit: "40mb" }));
@@ -61,9 +93,23 @@ const apiLimiter = rateLimit({
     legacyHeaders: false,
 });
 
-// Apply rate limiting to authentication routes
+// Chatbot rate limiter to prevent API abuse
+const chatbotLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    message: {
+        success: false,
+        message: "Too many AI chatbot requests, please try again later"
+    },
+    standardHeaders: true,
+    legacyHeaders: false,
+});
+
+// Apply rate limiting to authentication and password-protected meeting access routes
 app.use("/api/users/login", authLimiter);
 app.use("/api/users/register", authLimiter);
+app.use("/api/meetings/validate-access", authLimiter);
+app.use("/api/chatbot", chatbotLimiter);
 
 // Apply general rate limiting to all API routes
 app.use("/api/", apiLimiter);
@@ -94,7 +140,8 @@ app.use((req, res) => {
 // Error handling middleware
 app.use((err, req, res, next) => {
     console.error('Error:', err.message);
-    res.status(err.status || 500).json({
+    const statusCode = err.statusCode || err.status || 500;
+    res.status(statusCode).json({
         success: false,
         message: err.message || "Internal server error"
     });
@@ -105,8 +152,12 @@ const start = async () => {
         const isProduction = process.env.NODE_ENV === 'production';
         const mongoUri = process.env.MONGODB_URI;
         
-        // Strict production check - no fallback to local MongoDB
+        // Strict production checks - fail closed on insecure secrets or local MongoDB
         if (isProduction) {
+            if (!process.env.JWT_SECRET || process.env.JWT_SECRET === 'your-secret-key-change-in-production' || process.env.JWT_SECRET.length < 32) {
+                console.error("❌ Strong JWT_SECRET (min 32 chars) is required in production");
+                process.exit(1);
+            }
             if (!mongoUri) {
                 console.error("❌ MONGODB_URI environment variable is required in production");
                 console.error("Please configure MongoDB Atlas connection string");
@@ -147,13 +198,16 @@ const start = async () => {
 const gracefulShutdown = (signal) => {
     console.log(`\n${signal} received. Starting graceful shutdown...`);
     
-    server.close(() => {
+    server.close(async () => {
         console.log('✓ HTTP server closed');
-        
-        mongoose.connection.close(false, () => {
+        try {
+            await mongoose.connection.close(false);
             console.log('✓ MongoDB connection closed');
             process.exit(0);
-        });
+        } catch (err) {
+            console.error('Error closing MongoDB connection:', err);
+            process.exit(1);
+        }
     });
     
     // Force shutdown after 10 seconds

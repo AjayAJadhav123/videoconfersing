@@ -115,7 +115,9 @@ transcriptSchema.methods.getFormattedTranscript = function() {
 
 // Method to search transcript
 transcriptSchema.methods.searchText = function(query) {
-    const regex = new RegExp(query, 'i');
+    // Escape special regex characters to prevent ReDoS attacks
+    const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escapedQuery, 'i');
     return this.segments.filter(segment => regex.test(segment.text));
 };
 

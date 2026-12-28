@@ -1,5 +1,5 @@
 // Backend API Configuration
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "http://localhost:8080";
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "http://localhost:8081";
 
 export const API_BASE_URL = `${BACKEND_URL}/api`;
 export const SOCKET_URL = BACKEND_URL;

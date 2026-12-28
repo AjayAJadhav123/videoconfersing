@@ -106,7 +106,7 @@ const Home = () => {
     <div className="home-container">
       <nav className="navbar">
         <div className="nav-brand">
-          <img src="/apna-logo.png" alt="Apna Video Call" className="nav-logo" />
+          <img src="/apna-logo.svg" alt="Apna Video Call" className="nav-logo" onError={(e) => { e.target.style.display = 'none'; }} />
         </div>
         <div className="nav-menu">
           <button 

@@ -300,6 +300,41 @@
   display: block;
 }
 
+.screenSharePlaceholder {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+}
+
+.screenShareIcon {
+  font-size: 4rem;
+  animation: screenSharePulse 1.5s ease-in-out infinite;
+}
+
+@keyframes screenSharePulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.8;
+  }
+}
+
+.screenShareText {
+  font-size: 1.3rem;
+  font-weight: 600;
+  color: white;
+  text-align: center;
+  letter-spacing: 0.5px;
+}
+
 .videoLabel {
   position: absolute;
   bottom: 10px;

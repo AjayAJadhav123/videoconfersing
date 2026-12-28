@@ -43,7 +43,8 @@ const login = async (req, res) => {
         }
 
     } catch (e) {
-        return res.status(500).json({ message: `Something went wrong ${e.message}` });
+        console.error("Login error:", e);
+        return res.status(500).json({ message: "Internal server error" });
     }
 };
 
@@ -53,7 +54,7 @@ const register = async (req, res) => {
     try {
         const existingUser = await User.findOne({ username });
         if (existingUser) {
-            return res.status(httpStatus.FOUND).json({ message: "User already exists" });
+            return res.status(httpStatus.CONFLICT).json({ message: "User already exists" });
         }
         
         const hashedPassword = await bcrypt.hash(password, 10);
@@ -68,7 +69,8 @@ const register = async (req, res) => {
         res.status(httpStatus.CREATED).json({ message: "User registered successfully" });
 
     } catch (e) {
-        res.status(500).json({ message: `Something went wrong ${e.message}` });
+        console.error("Register error:", e);
+        res.status(500).json({ message: "Internal server error" });
     }
 };
 
@@ -103,9 +105,10 @@ const addToActivity = async (req, res) => {
             meetingCode 
         });
     } catch (error) {
+        console.error("Add activity error:", error);
         res.status(500).json({ 
             success: false,
-            message: `Error: ${error.message}` 
+            message: "Failed to add meeting activity" 
         });
     }
 };
@@ -114,7 +117,7 @@ const getAllActivity = async (req, res) => {
     try {
         const userId = req.user.userId; // From JWT middleware
         
-        const user = await User.findById(userId);
+        const user = await User.findById(userId).select('meetings').lean();
         if (!user) {
             return res.status(404).json({ 
                 success: false,
@@ -127,9 +130,10 @@ const getAllActivity = async (req, res) => {
         
         res.status(200).json(meetings);
     } catch (error) {
+        console.error("Get all activity error:", error);
         res.status(500).json({ 
             success: false,
-            message: `Error: ${error.message}` 
+            message: "Failed to fetch meeting activity" 
         });
     }
 };

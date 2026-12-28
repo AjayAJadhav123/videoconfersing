@@ -116,7 +116,7 @@ const Authentication = () => {
     <div className="auth-container">
       <div className="auth-box">
         <div className="auth-header">
-          <img src="/apna-logo.png" alt="Apna Video Call" className="auth-logo" onError={(e) => { e.target.style.display = 'none'; }} />
+          <img src="/apna-logo.svg" alt="Apna Video Call" className="auth-logo" onError={(e) => { e.target.style.display = 'none'; }} />
           <h2>{isLogin ? 'Welcome Back' : 'Create Account'}</h2>
           <p>{isLogin ? 'Sign in to continue' : 'Sign up to get started'}</p>
         </div>

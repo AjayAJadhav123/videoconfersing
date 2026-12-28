@@ -20,12 +20,19 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     // Check for existing token in localStorage
+    // NOTE: localStorage is vulnerable to XSS. In production, consider using httpOnly cookies
     const storedToken = localStorage.getItem('token');
     const storedUser = localStorage.getItem('user');
     
     if (storedToken && storedUser) {
-      setToken(storedToken);
-      setUser(JSON.parse(storedUser));
+      try {
+        setToken(storedToken);
+        setUser(JSON.parse(storedUser));
+      } catch (err) {
+        console.error('Error parsing stored user data:', err);
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+      }
     }
     setLoading(false);
   }, []);

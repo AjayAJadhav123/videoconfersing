@@ -34,8 +34,7 @@ const meetingSchema = new Schema(
         createdAt: { 
             type: Date, 
             default: Date.now, 
-            required: true,
-            expires: 86400 // Auto-delete after 24 hours
+            required: true
         },
         endedAt: { 
             type: Date 
