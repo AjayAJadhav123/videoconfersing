@@ -16,7 +16,13 @@ let messages = {};
 let timeOnline = {};
 let raisedHands = {};
 let roomParticipants = {};
+let waitingRoom = {};          // meetingCode -> { [socketId]: { socketId, userId, username, status, requestedAt, timeoutId } }
+let socketToWaitingRoom = {};  // socketId -> meetingCode
+let hostSockets = {};          // meetingCode -> Set(socketId)
+const approvedAdmissions = new Map(); // socketId -> { meetingCode, userId, expiresAt }
 const MAX_ROOM_MESSAGES = 500;
+const WAITING_ROOM_TIMEOUT_MS = parseInt(process.env.WAITING_ROOM_TIMEOUT_MS, 10) || 5 * 60 * 1000;
+const ADMISSION_TTL_MS = 60 * 1000;
 const ALLOWED_REACTION_EMOJIS = new Set([
     '👍', '❤️', '😂', '👏', '🎉', '🔥', '🙌', '😍', '😢', '💯', '🚀'
 ]);
@@ -27,7 +33,8 @@ const RATE_LIMITS = {
     'signal': parseInt(process.env.SOCKET_RATE_LIMIT_SIGNAL) || 120,    // 120 per minute
     'chat-message': parseInt(process.env.SOCKET_RATE_LIMIT_CHAT) || 30, // 30 per minute
     'raise-hand': parseInt(process.env.SOCKET_RATE_LIMIT_HAND) || 20,   // 20 per minute
-    'emoji-reaction': parseInt(process.env.SOCKET_RATE_LIMIT_REACTION) || 20 // 20 per minute
+    'emoji-reaction': parseInt(process.env.SOCKET_RATE_LIMIT_REACTION) || 20, // 20 per minute
+    'waiting-room-decision': parseInt(process.env.SOCKET_RATE_LIMIT_DECISION) || 30 // 30 per minute
 };
 
 const RATE_WINDOW_MS = 60000; // 1 minute
@@ -189,6 +196,59 @@ export const connectToSocket = (server) => {
         console.log("✓ User connected:", socket.id, "| User:", socket.username, "| Transport:", socket.conn.transport.name);
         timeOnline[socket.id] = new Date();
 
+        const getWaitingList = (meetingCode) => {
+            const roomWait = waitingRoom[meetingCode];
+            if (!roomWait) return [];
+            return Object.values(roomWait).map(({ socketId, userId, username, status, requestedAt }) => ({
+                socketId,
+                userId,
+                username,
+                status,
+                requestedAt
+            }));
+        };
+
+        const notifyHostWaitingRoom = (meetingCode) => {
+            const hosts = hostSockets[meetingCode];
+            if (!hosts || hosts.size === 0) return;
+            const requests = getWaitingList(meetingCode);
+            hosts.forEach((hostSocketId) => {
+                io.to(hostSocketId).emit("waiting-room-updated", {
+                    meetingCode,
+                    requests
+                });
+            });
+        };
+
+        const notifyWaitingHostStatus = (meetingCode) => {
+            const roomWait = waitingRoom[meetingCode];
+            if (!roomWait) return;
+            const hostOnline = Boolean(hostSockets[meetingCode] && hostSockets[meetingCode].size > 0);
+            Object.keys(roomWait).forEach((waitSocketId) => {
+                io.to(waitSocketId).emit("waiting-host-status", {
+                    meetingCode,
+                    hostOnline
+                });
+            });
+        };
+
+        const clearWaitingEntry = (meetingCode, targetSocketId) => {
+            const roomWait = waitingRoom[meetingCode];
+            if (!roomWait || !roomWait[targetSocketId]) return null;
+            const entry = roomWait[targetSocketId];
+            if (entry.timeoutId) {
+                clearTimeout(entry.timeoutId);
+            }
+            delete roomWait[targetSocketId];
+            if (socketToWaitingRoom[targetSocketId] === meetingCode) {
+                delete socketToWaitingRoom[targetSocketId];
+            }
+            if (Object.keys(roomWait).length === 0) {
+                delete waitingRoom[meetingCode];
+            }
+            return entry;
+        };
+
         // Join Call - Protected event (requires authentication and meeting authorization)
         socket.on("join-call", async (path) => {
             try {
@@ -266,16 +326,102 @@ export const connectToSocket = (server) => {
                     return;
                 }
 
-                // Add user as participant if not already added
-                if (!isExistingParticipant) {
-                    meeting.addParticipant(socket.userId, socket.username);
-                    await meeting.save();
-                }
-
                 // Check if user already joined (prevent duplicates)
                 if (connections[meetingCode] && connections[meetingCode].includes(socket.id)) {
                     console.log(`User ${socket.id} already in meeting ${meetingCode}, skipping duplicate join`);
                     return;
+                }
+
+                // WAITING ROOM GATE: Non-hosts must hold a valid single-use server-issued admission
+                if (!isHost) {
+                    const admission = approvedAdmissions.get(socket.id);
+                    const hasValidAdmission = Boolean(
+                        admission &&
+                        admission.meetingCode === meetingCode &&
+                        String(admission.userId) === String(socket.userId) &&
+                        admission.expiresAt >= Date.now()
+                    );
+
+                    if (!hasValidAdmission) {
+                        if (admission) {
+                            approvedAdmissions.delete(socket.id);
+                        }
+
+                        if (!waitingRoom[meetingCode]) {
+                            waitingRoom[meetingCode] = {};
+                        }
+
+                        const hostOnline = Boolean(hostSockets[meetingCode] && hostSockets[meetingCode].size > 0);
+
+                        // Deduplicate repeated request from same socket
+                        if (waitingRoom[meetingCode][socket.id]) {
+                            socket.emit("waiting-for-approval", {
+                                meetingCode,
+                                status: "waiting",
+                                hostOnline
+                            });
+                            return;
+                        }
+
+                        // Replace any stale waiting entry from the same userId (e.g., page refresh)
+                        Object.values(waitingRoom[meetingCode]).forEach((existingEntry) => {
+                            if (String(existingEntry.userId) === String(socket.userId) && existingEntry.socketId !== socket.id) {
+                                clearWaitingEntry(meetingCode, existingEntry.socketId);
+                            }
+                        });
+
+                        if (!waitingRoom[meetingCode]) {
+                            waitingRoom[meetingCode] = {};
+                        }
+
+                        const safeWaitUsername = sanitizeString(socket.username || socket.name || "User") || "User";
+                        const timeoutId = setTimeout(() => {
+                            const removed = clearWaitingEntry(meetingCode, socket.id);
+                            if (removed) {
+                                io.to(socket.id).emit("waiting-timeout", {
+                                    meetingCode,
+                                    status: "timeout",
+                                    message: "Request timed out. The host did not respond."
+                                });
+                                notifyHostWaitingRoom(meetingCode);
+                            }
+                        }, WAITING_ROOM_TIMEOUT_MS);
+                        timeoutId.unref?.();
+
+                        waitingRoom[meetingCode][socket.id] = {
+                            socketId: socket.id,
+                            userId: String(socket.userId),
+                            username: safeWaitUsername,
+                            status: "waiting",
+                            requestedAt: new Date().toISOString(),
+                            timeoutId
+                        };
+                        socketToWaitingRoom[socket.id] = meetingCode;
+
+                        console.log(`⏳ User ${safeWaitUsername} (${socket.id}) placed in waiting room for ${meetingCode}`);
+                        socket.emit("waiting-for-approval", {
+                            meetingCode,
+                            status: "waiting",
+                            hostOnline
+                        });
+                        notifyHostWaitingRoom(meetingCode);
+                        return;
+                    }
+
+                    // Consume single-use server admission before granting room access
+                    approvedAdmissions.delete(socket.id);
+                    clearWaitingEntry(meetingCode, socket.id);
+                } else {
+                    if (!hostSockets[meetingCode]) {
+                        hostSockets[meetingCode] = new Set();
+                    }
+                    hostSockets[meetingCode].add(socket.id);
+                }
+
+                // Add user as participant ONLY after host check or explicit waiting-room approval
+                if (!isExistingParticipant) {
+                    meeting.addParticipant(socket.userId, socket.username);
+                    await meeting.save();
                 }
 
                 // Re-check participant limit after awaits to prevent concurrent join-call race
@@ -344,6 +490,12 @@ export const connectToSocket = (server) => {
                     maxParticipants
                 });
 
+                // Sync waiting room queue to host immediately and mark host online for waiting guests
+                if (isHost) {
+                    notifyHostWaitingRoom(meetingCode);
+                    notifyWaitingHostStatus(meetingCode);
+                }
+
             } catch (error) {
                 console.error("Error in join-call:", error);
                 socket.emit("error", { 
@@ -380,6 +532,17 @@ export const connectToSocket = (server) => {
                 return;
             }
             
+            // SECURITY: Only relay WebRTC signals between approved sockets inside the SAME room
+            const senderRoom = socketToRoom[socket.id];
+            if (!senderRoom || !connections[senderRoom]?.includes(socket.id) || !connections[senderRoom]?.includes(toId)) {
+                console.warn(`SECURITY: Blocked signal relay from ${socket.id} to ${toId} (not in same approved room)`);
+                socket.emit("error", {
+                    message: "Unauthorized signaling target",
+                    code: "SIGNAL_UNAUTHORIZED"
+                });
+                return;
+            }
+
             console.log(`Relaying signal from ${socket.id} to ${toId}, type: ${message.type || 'unknown'}`);
             
             // Send signal to target peer: (signal, callerID)
@@ -556,6 +719,127 @@ export const connectToSocket = (server) => {
             });
         });
 
+        // Waiting Room Decision - Authenticated host only, server-derived room
+        socket.on("waiting-room-decision", async (payload) => {
+            try {
+                const rateCheck = checkRateLimit(socket.id, 'waiting-room-decision');
+                if (!rateCheck.allowed) {
+                    socket.emit("error", {
+                        message: `Rate limit exceeded. Please wait ${rateCheck.resetIn} seconds.`,
+                        code: "RATE_LIMIT_EXCEEDED"
+                    });
+                    return;
+                }
+
+                if (!socket.userId) {
+                    socket.emit("error", { message: "Unauthorized: Authentication required", code: "UNAUTHORIZED" });
+                    return;
+                }
+
+                const requestSocketId = payload?.requestSocketId;
+                const decision = payload?.decision;
+                if (
+                    typeof requestSocketId !== "string" ||
+                    !requestSocketId.trim() ||
+                    requestSocketId.length > 100 ||
+                    (decision !== "approve" && decision !== "reject")
+                ) {
+                    socket.emit("error", { message: "Invalid waiting room decision payload", code: "INVALID_PAYLOAD" });
+                    return;
+                }
+
+                // Derive room strictly from server-side state (never trust client meetingCode/hostId)
+                const meetingCode = socketToRoom[socket.id];
+                if (!meetingCode || !connections[meetingCode]?.includes(socket.id)) {
+                    socket.emit("error", { message: "You are not in a meeting room", code: "NOT_IN_MEETING" });
+                    return;
+                }
+
+                const meeting = await Meeting.findOne({ meetingCode, isActive: true });
+                if (!meeting || !meeting.isHost(socket.userId)) {
+                    console.warn(`SECURITY: Non-host ${socket.userId} (${socket.id}) attempted waiting-room-decision in ${meetingCode}`);
+                    socket.emit("error", {
+                        message: "Only the host can approve or reject join requests",
+                        code: "HOST_ONLY"
+                    });
+                    return;
+                }
+
+                const pendingEntry = waitingRoom[meetingCode]?.[requestSocketId];
+                if (!pendingEntry) {
+                    socket.emit("error", {
+                        message: "Join request is no longer pending",
+                        code: "REQUEST_NOT_FOUND"
+                    });
+                    notifyHostWaitingRoom(meetingCode);
+                    return;
+                }
+
+                if (decision === "reject") {
+                    clearWaitingEntry(meetingCode, requestSocketId);
+                    io.to(requestSocketId).emit("join-rejected", {
+                        meetingCode,
+                        status: "rejected",
+                        message: "The host declined your request to join this meeting."
+                    });
+                    notifyHostWaitingRoom(meetingCode);
+                    console.log(`✗ Host ${socket.username} rejected ${pendingEntry.username} (${requestSocketId}) in ${meetingCode}`);
+                    return;
+                }
+
+                // Approve path
+                const targetSocket = io.sockets.sockets.get(requestSocketId);
+                if (!targetSocket) {
+                    clearWaitingEntry(meetingCode, requestSocketId);
+                    notifyHostWaitingRoom(meetingCode);
+                    socket.emit("error", {
+                        message: "Participant disconnected before approval",
+                        code: "REQUEST_NOT_FOUND"
+                    });
+                    return;
+                }
+
+                const maxParticipants = parseInt(process.env.MAX_PARTICIPANTS_PER_MEETING) || 10;
+                const currentCount = connections[meetingCode] ? connections[meetingCode].length : 0;
+                if (currentCount >= maxParticipants) {
+                    socket.emit("error", {
+                        message: `Meeting is full. Maximum ${maxParticipants} participants allowed.`,
+                        code: "MEETING_FULL"
+                    });
+                    return;
+                }
+
+                // Remove atomically to prevent duplicate approvals
+                const approvedEntry = clearWaitingEntry(meetingCode, requestSocketId);
+                approvedAdmissions.set(requestSocketId, {
+                    meetingCode,
+                    userId: approvedEntry.userId,
+                    expiresAt: Date.now() + ADMISSION_TTL_MS
+                });
+
+                io.to(requestSocketId).emit("join-approved", {
+                    meetingCode,
+                    status: "approved"
+                });
+                notifyHostWaitingRoom(meetingCode);
+                console.log(`✓ Host ${socket.username} approved ${approvedEntry.username} (${requestSocketId}) in ${meetingCode}`);
+            } catch (error) {
+                console.error("Error in waiting-room-decision:", error);
+                socket.emit("error", { message: "Failed to process join request", code: "WAITING_DECISION_ERROR" });
+            }
+        });
+
+        // Cancel Waiting - Participant withdraws their own pending join request
+        socket.on("cancel-waiting", () => {
+            const waitCode = socketToWaitingRoom[socket.id];
+            if (!waitCode) return;
+            const removed = clearWaitingEntry(waitCode, socket.id);
+            if (removed) {
+                notifyHostWaitingRoom(waitCode);
+                console.log(`Cancelled waiting request for ${removed.username} (${socket.id}) in ${waitCode}`);
+            }
+        });
+
         // Disconnect - Enhanced cleanup with meeting state management
         socket.on("disconnect", async () => {
             console.log("User disconnected:", socket.id);
@@ -566,8 +850,26 @@ export const connectToSocket = (server) => {
 
             delete timeOnline[socket.id];
             cleanupRateLimit(socket.id); // Clean up rate limiting tracker
+            approvedAdmissions.delete(socket.id);
+
+            // Remove pending waiting room request if participant disconnects while waiting
+            const waitRoomKey = socketToWaitingRoom[socket.id];
+            if (waitRoomKey) {
+                clearWaitingEntry(waitRoomKey, socket.id);
+                notifyHostWaitingRoom(waitRoomKey);
+            }
+
             const roomKey = socketToRoom[socket.id];
             delete socketToRoom[socket.id];
+
+            // Remove host socket tracking and notify waiting participants if host went offline
+            if (roomKey && hostSockets[roomKey]?.has(socket.id)) {
+                hostSockets[roomKey].delete(socket.id);
+                if (hostSockets[roomKey].size === 0) {
+                    delete hostSockets[roomKey];
+                }
+                notifyWaitingHostStatus(roomKey);
+            }
 
             // O(1) room lookup and removal
             if (roomKey && connections[roomKey]?.includes(socket.id)) {

@@ -336,6 +336,31 @@
     },
     "warnings": {
       "selfShareMirror": "You appear to be sharing this meeting tab or window, which can cause a mirror effect for participants. Switch to a different tab or application window if unintended."
+    },
+    "waitingRoom": {
+      "title": "Waiting for Host Approval",
+      "subtitle": "Your request to join has been sent. You will enter the meeting automatically once the host approves.",
+      "statusWaiting": "Waiting for approval",
+      "statusApproved": "Approved",
+      "statusRejected": "Rejected",
+      "statusTimeout": "Timed out",
+      "approvedTitle": "Request Approved",
+      "approvedSubtitle": "Connecting your audio and video and joining the meeting...",
+      "rejectedTitle": "Request Declined",
+      "rejectedSubtitle": "The host declined your request to join this meeting.",
+      "timeoutTitle": "Request Timed Out",
+      "timeoutSubtitle": "The host did not respond in time. You can send a new request or return home.",
+      "hostOnline": "Host is in the meeting",
+      "hostOffline": "Waiting for the host to join the meeting",
+      "cancelRequest": "Cancel Request",
+      "requestAgain": "Request Again",
+      "pendingPill": "Waiting ({{count}})",
+      "pendingTitle": "Waiting Room ({{count}})",
+      "pendingEmpty": "No pending join requests",
+      "approve": "Approve",
+      "reject": "Reject",
+      "processing": "Processing...",
+      "requestNotice": "{{name}} wants to join this meeting"
     }
   },
   "chat": {

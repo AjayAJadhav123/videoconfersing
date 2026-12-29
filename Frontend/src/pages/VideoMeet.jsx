@@ -127,16 +127,27 @@ const VideoMeet = () => {
   const [handNotification, setHandNotification] = useState('');
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [reactionsBySocket, setReactionsBySocket] = useState({});
+  const [isMeetingHost, setIsMeetingHost] = useState(false);
+  const [waitingHostOnline, setWaitingHostOnline] = useState(true);
+  const [pendingRequests, setPendingRequests] = useState([]);
+  const [showWaitingPanel, setShowWaitingPanel] = useState(false);
+  const [waitingNotif, setWaitingNotif] = useState(null);
+  const [processingRequestIds, setProcessingRequestIds] = useState({});
   const reactionTimersRef = useRef(new Set());
   const handNotifTimerRef = useRef(null);
   const lastReactionSentRef = useRef(0);
   const lastHandToggleRef = useRef(0);
   const reactionPickerRef = useRef(null);
   const participantsPopoverRef = useRef(null);
+  const waitingPanelRef = useRef(null);
+  const decisionInFlightRef = useRef(new Set());
+  const hasAdmittedRef = useRef(false);
+  const mediaStartedRef = useRef(false);
+  const knownWaitingIdsRef = useRef(new Set());
 
-  // Close reaction picker and participants popover on outside click or Escape
+  // Close reaction picker, participants popover, and waiting room panel on outside click or Escape
   useEffect(() => {
-    if (!showReactionPicker && !showParticipants) return;
+    if (!showReactionPicker && !showParticipants && !showWaitingPanel) return;
     const handleOutsideClick = (event) => {
       if (showReactionPicker && reactionPickerRef.current && !reactionPickerRef.current.contains(event.target)) {
         setShowReactionPicker(false);
@@ -144,11 +155,15 @@ const VideoMeet = () => {
       if (showParticipants && participantsPopoverRef.current && !participantsPopoverRef.current.contains(event.target)) {
         setShowParticipants(false);
       }
+      if (showWaitingPanel && waitingPanelRef.current && !waitingPanelRef.current.contains(event.target)) {
+        setShowWaitingPanel(false);
+      }
     };
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
         setShowReactionPicker(false);
         setShowParticipants(false);
+        setShowWaitingPanel(false);
       }
     };
     document.addEventListener('mousedown', handleOutsideClick);
@@ -159,7 +174,7 @@ const VideoMeet = () => {
       document.removeEventListener('touchstart', handleOutsideClick);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [showReactionPicker, showParticipants]);
+  }, [showReactionPicker, showParticipants, showWaitingPanel]);
 
   // Always keep local preview attached to camera stream so sharing never mirrors inside local tile
   useEffect(() => {
@@ -190,7 +205,17 @@ const VideoMeet = () => {
 
     // Reset join and media error flags for new meeting attempt
     hasJoinedRef.current = false;
+    hasAdmittedRef.current = false;
+    mediaStartedRef.current = false;
     mediaErrorRef.current = false;
+    decisionInFlightRef.current.clear();
+    knownWaitingIdsRef.current.clear();
+    setIsMeetingHost(false);
+    setPendingRequests([]);
+    setShowWaitingPanel(false);
+    setWaitingNotif(null);
+    setProcessingRequestIds({});
+    setWaitingHostOnline(true);
 
     // Check if user has valid token
     if (!token) {
@@ -253,6 +278,7 @@ const VideoMeet = () => {
     };
 
     const initializeMeeting = async () => {
+      let preflightIsHost = false;
       // Pre-flight check: verify existence & whether guest needs private meeting password BEFORE camera/Socket setup
       try {
         const infoRes = await fetch(`${API_ENDPOINTS.GET_MEETING_INFO}/${encodeURIComponent(normalizedMeetingId)}`, {
@@ -275,6 +301,7 @@ const VideoMeet = () => {
         if (infoRes.ok) {
           const infoData = await infoRes.json();
           const infoMeeting = infoData?.meeting;
+          preflightIsHost = Boolean(infoMeeting?.isHost);
           if (infoMeeting?.isPrivate && !infoMeeting?.isHost && !accessGrantRef.current) {
             setNeedsPassword(true);
             setConnectionStatus('password_required');
@@ -329,16 +356,74 @@ const VideoMeet = () => {
         }
       });
 
+      const emitJoinCall = () => {
+        if (!isEffectActive || !socketRef.current || !socketRef.current.connected) return;
+        hasJoinedRef.current = true;
+        socketRef.current.emit('join-call', buildJoinPayload());
+      };
+
+      const startMediaAndJoin = async () => {
+        if (!isEffectActive || !socketRef.current) return;
+        if (mediaStartedRef.current && userStreamRef.current) {
+          emitJoinCall();
+          return;
+        }
+        mediaStartedRef.current = true;
+        try {
+          const stream = await getUserMediaWithFallback();
+          await iceConfigPromise;
+          if (!isEffectActive || !socketRef.current) {
+            stream.getTracks().forEach((track) => {
+              try { track.stop(); } catch (e) {}
+            });
+            return;
+          }
+          userStreamRef.current = stream;
+          const videoTrack = stream.getVideoTracks()[0];
+
+          if (videoTrack) {
+            originalVideoTrackRef.current = videoTrack;
+            setUserVideoAudio((prev) => ({ ...prev, video: true }));
+          } else {
+            setUserVideoAudio((prev) => ({ ...prev, video: false }));
+            console.warn('⚠️ Running in audio-only mode (no video track available)');
+          }
+
+          if (userVideoRef.current) {
+            userVideoRef.current.srcObject = stream;
+          }
+
+          if (socketRef.current.connected) {
+            emitJoinCall();
+          }
+        } catch (mediaErr) {
+          if (!isEffectActive) return;
+          console.error('Error accessing media devices:', mediaErr);
+          mediaStartedRef.current = false;
+          mediaErrorRef.current = true;
+          setConnectionStatus('failed');
+
+          let errorKey = 'meeting:errors.allowMedia';
+          if (mediaErr.name === 'NotAllowedError') {
+            errorKey = 'meeting:errors.permissionDenied';
+          } else if (mediaErr.name === 'NotFoundError') {
+            errorKey = 'meeting:errors.noDeviceFound';
+          } else if (mediaErr.name === 'NotReadableError') {
+            errorKey = 'meeting:errors.deviceInUse';
+          }
+
+          setError(errorKey);
+        }
+      };
+
       const handleConnect = () => {
         console.log('✓ Socket connected:', socketRef.current.id);
         console.log('Transport:', socketRef.current.io.engine.transport.name);
         if (mediaErrorRef.current) {
-          console.warn('Skipping connected UI transition due to local media error');
+          console.warn('Skipping join transition due to local media error');
           return;
         }
-        setConnectionStatus('connected');
-        setError('');
-        if (hasJoinedRef.current) {
+        if (hasAdmittedRef.current) {
           console.log('🔄 Reconnected - cleaning stale peers and rejoining meeting:', normalizedMeetingId);
           peersRef.current.forEach((peerObj) => {
             try {
@@ -347,7 +432,19 @@ const VideoMeet = () => {
           });
           peersRef.current = [];
           setPeers([]);
-          socketRef.current.emit('join-call', buildJoinPayload());
+          hasAdmittedRef.current = false;
+          if (preflightIsHost) {
+            startMediaAndJoin();
+          } else {
+            emitJoinCall();
+          }
+          return;
+        }
+        if (preflightIsHost) {
+          startMediaAndJoin();
+        } else {
+          // Non-hosts request entry via waiting room before acquiring media or entering meeting UI
+          emitJoinCall();
         }
       };
 
@@ -372,13 +469,13 @@ const VideoMeet = () => {
 
       const handleReconnect = (attemptNumber) => {
         console.log('Socket reconnected after', attemptNumber, 'attempts');
-        if (!mediaErrorRef.current) {
-          setConnectionStatus('connected');
-          setError('');
-        }
-        if (userStreamRef.current && !hasJoinedRef.current) {
-          hasJoinedRef.current = true;
-          socketRef.current.emit('join-call', buildJoinPayload());
+        if (mediaErrorRef.current) return;
+        if (!hasJoinedRef.current) {
+          if (preflightIsHost) {
+            startMediaAndJoin();
+          } else {
+            emitJoinCall();
+          }
         }
       };
 
@@ -388,357 +485,397 @@ const VideoMeet = () => {
         setError('meeting:errors.reconnectFailed');
       };
 
+      const handleMeetingJoined = (data) => {
+        if (!isEffectActive) return;
+        hasAdmittedRef.current = true;
+        hasJoinedRef.current = true;
+        setIsMeetingHost(Boolean(data?.isHost));
+        if (!mediaErrorRef.current) {
+          setConnectionStatus('connected');
+          setError('');
+        }
+      };
+
+      const handleWaitingForApproval = (data) => {
+        if (!isEffectActive) return;
+        hasAdmittedRef.current = false;
+        setWaitingHostOnline(Boolean(data?.hostOnline));
+        setConnectionStatus('waiting');
+        setError('');
+      };
+
+      const handleWaitingHostStatus = (data) => {
+        if (!isEffectActive) return;
+        setWaitingHostOnline(Boolean(data?.hostOnline));
+      };
+
+      const handleWaitingRoomUpdated = (data) => {
+        if (!isEffectActive) return;
+        const nextRequests = Array.isArray(data?.requests) ? data.requests : [];
+        const nextIds = new Set(nextRequests.map((r) => r.socketId));
+
+        // Notify host only for newly added requests
+        const newReq = nextRequests.find((r) => !knownWaitingIdsRef.current.has(r.socketId));
+        knownWaitingIdsRef.current = nextIds;
+
+        setPendingRequests(nextRequests);
+        setProcessingRequestIds((prev) => {
+          const next = {};
+          Object.keys(prev).forEach((id) => {
+            if (nextIds.has(id)) next[id] = prev[id];
+          });
+          return next;
+        });
+        decisionInFlightRef.current.forEach((id) => {
+          if (!nextIds.has(id)) decisionInFlightRef.current.delete(id);
+        });
+
+        setWaitingNotif((prev) => {
+          if (newReq) return newReq;
+          if (prev && !nextIds.has(prev.socketId)) return null;
+          return prev;
+        });
+      };
+
+      const handleJoinApproved = async () => {
+        if (!isEffectActive) return;
+        setConnectionStatus('approved');
+        setError('');
+        await startMediaAndJoin();
+      };
+
+      const handleJoinRejected = () => {
+        if (!isEffectActive) return;
+        hasAdmittedRef.current = false;
+        hasJoinedRef.current = false;
+        setConnectionStatus('rejected');
+        setError('');
+        if (userStreamRef.current) {
+          userStreamRef.current.getTracks().forEach((t) => {
+            try { t.stop(); } catch {}
+          });
+          userStreamRef.current = null;
+        }
+      };
+
+      const handleWaitingTimeout = () => {
+        if (!isEffectActive) return;
+        hasAdmittedRef.current = false;
+        hasJoinedRef.current = false;
+        setConnectionStatus('timeout');
+      };
+
+      // Handle user joined
+      const handleUserJoined = (socketId, participants) => {
+        console.log('User joined:', socketId, 'Total participants:', participants.length);
+        
+        if (!socketRef.current || socketId === socketRef.current.id) {
+          console.log('Ignoring self join event');
+          return;
+        }
+        
+        const existingPeer = peersRef.current.find((p) => p.peerID === socketId);
+        if (existingPeer) {
+          console.log('Peer already exists, skipping duplicate:', socketId);
+          return;
+        }
+
+        if (!userStreamRef.current) {
+          console.warn('Local stream not ready yet, skipping premature peer create for:', socketId);
+          return;
+        }
+
+        console.log('Creating new peer connection for:', socketId);
+        const outgoingStream = (screenTrackRef.current && screenTrackRef.current.readyState === 'live')
+          ? new MediaStream([screenTrackRef.current, ...(userStreamRef.current?.getAudioTracks() || [])])
+          : userStreamRef.current;
+        const peerData = createPeer(socketId, socketRef.current.id, outgoingStream);
+        
+        peersRef.current.push({
+          peerID: socketId,
+          peer: peerData,
+        });
+
+        setPeers([...peersRef.current]);
+      };
+
+      const handleSignal = (incomingSignal, callerID) => {
+        console.log('Received signal from:', callerID, 'Signal type:', incomingSignal?.type);
+        
+        if (!incomingSignal || typeof incomingSignal !== 'object') {
+          console.error('Invalid signal data received:', incomingSignal);
+          return;
+        }
+
+        if (!callerID || !socketRef.current) {
+          console.error('No caller ID in signal');
+          return;
+        }
+        
+        if (callerID === socketRef.current.id) {
+          console.log('Ignoring signal from self:', callerID);
+          return;
+        }
+        
+        const item = peersRef.current.find((p) => p.peerID === callerID);
+        if (item) {
+          try {
+            item.peer.signal(incomingSignal);
+            console.log('Successfully signaled existing peer:', callerID);
+          } catch (err) {
+            console.error('Error signaling existing peer:', err);
+            const updatedPeers = peersRef.current.filter((p) => p.peerID !== callerID);
+            peersRef.current = updatedPeers;
+            setPeers(updatedPeers);
+          }
+        } else {
+          if (!userStreamRef.current) {
+            console.warn('Local stream not ready yet, ignoring signal from:', callerID);
+            return;
+          }
+          try {
+            console.log('Creating new peer from signal:', callerID);
+            const outgoingStream = (screenTrackRef.current && screenTrackRef.current.readyState === 'live')
+              ? new MediaStream([screenTrackRef.current, ...(userStreamRef.current?.getAudioTracks() || [])])
+              : userStreamRef.current;
+            const peer = addPeer(incomingSignal, callerID, outgoingStream);
+            const newPeerObj = {
+              peerID: callerID,
+              peer,
+            };
+            peersRef.current.push(newPeerObj);
+            
+            setPeers((prevPeers) => {
+              const isDuplicate = prevPeers.some(p => p.peerID === callerID);
+              if (isDuplicate) {
+                console.warn('Duplicate peer detected in state, ignoring:', callerID);
+                return prevPeers;
+              }
+              return [...prevPeers, newPeerObj];
+            });
+          } catch (err) {
+            console.error('Error creating peer:', err);
+          }
+        }
+      };
+
+      const handleUserLeft = (socketId) => {
+        console.log('User left:', socketId);
+        
+        const peerObj = peersRef.current.find((p) => p.peerID === socketId);
+        if (peerObj) {
+          peerObj.peer.destroy();
+        }
+        const updatedPeers = peersRef.current.filter((p) => p.peerID !== socketId);
+        peersRef.current = updatedPeers;
+        setPeers(updatedPeers);
+        setRaisedHandsMap((prev) => {
+          if (!prev[socketId]) return prev;
+          const next = { ...prev };
+          delete next[socketId];
+          return next;
+        });
+        setParticipantNames((prev) => {
+          if (!prev[socketId]) return prev;
+          const next = { ...prev };
+          delete next[socketId];
+          return next;
+        });
+        setReactionsBySocket((prev) => {
+          if (!prev[socketId]) return prev;
+          const next = { ...prev };
+          delete next[socketId];
+          return next;
+        });
+      };
+
+      const handleChatMessage = (data, sender, socketIdSender) => {
+        setMessages((prevMessages) => [
+          ...prevMessages,
+          { 
+            data, 
+            sender, 
+            isSelf: socketIdSender === socketRef.current.id,
+            timestamp: new Date().toISOString()
+          },
+        ]);
+      };
+
+      const handleExistingMessages = (existingMessages) => {
+        if (existingMessages && existingMessages.length > 0) {
+          setMessages(existingMessages.map(msg => ({
+            data: msg.data,
+            sender: msg.sender,
+            isSelf: msg['socket-id-sender'] === socketRef.current.id,
+            timestamp: msg.timestamp
+          })));
+        }
+      };
+
+      const handleSocketError = (errorMsg) => {
+        console.error('Socket error:', errorMsg);
+        const raw = errorMsg?.code || errorMsg?.message || '';
+        const translated = translateErrorMessage(raw, i18n.t, 'meeting:errors.genericError');
+        if (
+          errorMsg?.code === 'MEETING_PRIVATE' ||
+          errorMsg?.code === 'MEETING_GRANT_EXPIRED' ||
+          errorMsg?.requiresPassword
+        ) {
+          try {
+            sessionStorage.removeItem(`apna_meeting_grant_${normalizedMeetingId}`);
+          } catch {}
+          accessGrantRef.current = null;
+          hasJoinedRef.current = false;
+          hasAdmittedRef.current = false;
+          setPasswordError(translated);
+          setNeedsPassword(true);
+          setConnectionStatus('password_required');
+          return;
+        }
+        if (errorMsg?.code === 'REQUEST_NOT_FOUND' || errorMsg?.code === 'MEETING_FULL') {
+          decisionInFlightRef.current.clear();
+          setProcessingRequestIds({});
+        }
+        setError(translated);
+      };
+
+      // ==================== TRANSCRIPT EVENT HANDLERS ====================
+      
+      const handleTranscriptStarted = (data) => {
+        console.log('✓ Transcript started:', data);
+        setIsTranscribing(true);
+        setShowTranscriptPanel(true);
+        setTranscriptError('');
+      };
+
+      const handleTranscriptSegment = (data) => {
+        console.log('📝 New transcript segment:', data.segment);
+        if (data.segment) {
+          setTranscriptSegments(prev => [...prev, data.segment]);
+        }
+      };
+
+      const handleTranscriptStopped = (data) => {
+        console.log('✓ Transcript stopped:', data);
+        setIsTranscribing(false);
+      };
+
+      // ==================== RAISE HAND & REACTIONS HANDLERS ====================
+
+      const handleRoomState = (data) => {
+        if (!data || typeof data !== 'object') return;
+        if (Array.isArray(data.participants)) {
+          const nextNames = {};
+          data.participants.forEach((p) => {
+            if (p?.socketId && typeof p.username === 'string') {
+              nextNames[p.socketId] = p.username;
+            }
+          });
+          setParticipantNames(nextNames);
+        }
+        if (Array.isArray(data.raisedHands)) {
+          const nextHands = {};
+          data.raisedHands.forEach((h) => {
+            if (h?.socketId) {
+              nextHands[h.socketId] = h;
+            }
+          });
+          setRaisedHandsMap(nextHands);
+          setIsHandRaised(Boolean(socketRef.current?.id && nextHands[socketRef.current.id]));
+        }
+      };
+
+      const handleParticipantInfo = (data) => {
+        if (!data?.socketId || typeof data.username !== 'string') return;
+        setParticipantNames((prev) => ({ ...prev, [data.socketId]: data.username }));
+      };
+
+      const handleHandUpdated = (data) => {
+        if (!data || typeof data !== 'object' || !data.socketId) return;
+        if (Array.isArray(data.raisedHands)) {
+          const nextHands = {};
+          data.raisedHands.forEach((h) => {
+            if (h?.socketId) nextHands[h.socketId] = h;
+          });
+          setRaisedHandsMap(nextHands);
+        } else {
+          setRaisedHandsMap((prev) => {
+            const next = { ...prev };
+            if (data.raised) {
+              next[data.socketId] = { socketId: data.socketId, username: data.username, raisedAt: data.raisedAt };
+            } else {
+              delete next[data.socketId];
+            }
+            return next;
+          });
+        }
+        if (data.socketId === socketRef.current?.id) {
+          setIsHandRaised(Boolean(data.raised));
+        } else if (data.raised) {
+          const displayName = data.username || i18n.t('meeting:guest');
+          setHandNotification(i18n.t('meeting:handRaisedNotice', { name: displayName }));
+          if (handNotifTimerRef.current) clearTimeout(handNotifTimerRef.current);
+          handNotifTimerRef.current = setTimeout(() => {
+            setHandNotification('');
+            handNotifTimerRef.current = null;
+          }, 4000);
+        }
+      };
+
+      const handleEmojiReaction = (data) => {
+        if (!data?.socketId || !data?.emoji || !REACTION_EMOJIS.includes(data.emoji)) return;
+        const reactionId = data.id || `${data.socketId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const leftOffset = 20 + Math.floor(Math.random() * 60);
+        setReactionsBySocket((prev) => {
+          const existing = prev[data.socketId] || [];
+          const nextList = [...existing, { id: reactionId, emoji: data.emoji, leftOffset }].slice(-MAX_REACTIONS_PER_CARD);
+          return { ...prev, [data.socketId]: nextList };
+        });
+        const timer = setTimeout(() => {
+          reactionTimersRef.current.delete(timer);
+          setReactionsBySocket((prev) => {
+            const existing = prev[data.socketId];
+            if (!existing) return prev;
+            const filtered = existing.filter((item) => item.id !== reactionId);
+            if (filtered.length === 0) {
+              const next = { ...prev };
+              delete next[data.socketId];
+              return next;
+            }
+            return { ...prev, [data.socketId]: filtered };
+          });
+        }, REACTION_DURATION_MS);
+        reactionTimersRef.current.add(timer);
+      };
+
+      if (!isEffectActive || !socketRef.current) {
+        return;
+      }
       socketRef.current.on('connect', handleConnect);
       socketRef.current.on('connect_error', handleConnectError);
       socketRef.current.on('disconnect', handleDisconnect);
       socketRef.current.on('reconnect', handleReconnect);
       socketRef.current.on('reconnect_failed', handleReconnectFailed);
-
-      try {
-        const stream = await getUserMediaWithFallback();
-        await iceConfigPromise;
-        if (!isEffectActive || !socketRef.current) {
-          stream.getTracks().forEach((track) => {
-            try { track.stop(); } catch (e) {}
-          });
-          return;
-        }
-        userStreamRef.current = stream;
-        const videoTrack = stream.getVideoTracks()[0];
-        
-        if (videoTrack) {
-          originalVideoTrackRef.current = videoTrack;
-          setUserVideoAudio((prev) => ({ ...prev, video: true }));
-        } else {
-          setUserVideoAudio((prev) => ({ ...prev, video: false }));
-          console.warn('⚠️ Running in audio-only mode (no video track available)');
-        }
-        
-        if (userVideoRef.current) {
-          userVideoRef.current.srcObject = stream;
-        }
-
-        // Wait for socket to be connected before joining
-        const joinCall = () => {
-          if (!isEffectActive || !socketRef.current) return;
-          if (hasJoinedRef.current) {
-            console.log('Already joined, skipping duplicate join');
-            return;
-          }
-
-          if (socketRef.current && socketRef.current.connected) {
-            console.log('Joining meeting:', normalizedMeetingId);
-            hasJoinedRef.current = true;
-            socketRef.current.emit('join-call', buildJoinPayload());
-          } else {
-            setTimeout(joinCall, 500);
-          }
-        };
-        
-        joinCall();
-
-        // Handle user joined
-        const handleUserJoined = (socketId, participants) => {
-          console.log('User joined:', socketId, 'Total participants:', participants.length);
-          
-          if (socketId === socketRef.current.id) {
-            console.log('Ignoring self join event');
-            return;
-          }
-          
-          const existingPeer = peersRef.current.find((p) => p.peerID === socketId);
-          if (existingPeer) {
-            console.log('Peer already exists, skipping duplicate:', socketId);
-            return;
-          }
-
-          console.log('Creating new peer connection for:', socketId);
-          const outgoingStream = (screenTrackRef.current && screenTrackRef.current.readyState === 'live')
-            ? new MediaStream([screenTrackRef.current, ...(userStreamRef.current?.getAudioTracks() || [])])
-            : (userStreamRef.current || stream);
-          const peerData = createPeer(socketId, socketRef.current.id, outgoingStream);
-          
-          peersRef.current.push({
-            peerID: socketId,
-            peer: peerData,
-          });
-
-          setPeers([...peersRef.current]);
-        };
-
-        const handleSignal = (incomingSignal, callerID) => {
-          console.log('Received signal from:', callerID, 'Signal type:', incomingSignal?.type);
-          
-          if (!incomingSignal || typeof incomingSignal !== 'object') {
-            console.error('Invalid signal data received:', incomingSignal);
-            return;
-          }
-
-          if (!callerID) {
-            console.error('No caller ID in signal');
-            return;
-          }
-          
-          if (callerID === socketRef.current.id) {
-            console.log('Ignoring signal from self:', callerID);
-            return;
-          }
-          
-          const item = peersRef.current.find((p) => p.peerID === callerID);
-          if (item) {
-            try {
-              item.peer.signal(incomingSignal);
-              console.log('Successfully signaled existing peer:', callerID);
-            } catch (err) {
-              console.error('Error signaling existing peer:', err);
-              const updatedPeers = peersRef.current.filter((p) => p.peerID !== callerID);
-              peersRef.current = updatedPeers;
-              setPeers(updatedPeers);
-            }
-          } else {
-            try {
-              console.log('Creating new peer from signal:', callerID);
-              const outgoingStream = (screenTrackRef.current && screenTrackRef.current.readyState === 'live')
-                ? new MediaStream([screenTrackRef.current, ...(userStreamRef.current?.getAudioTracks() || [])])
-                : (userStreamRef.current || stream);
-              const peer = addPeer(incomingSignal, callerID, outgoingStream);
-              const newPeerObj = {
-                peerID: callerID,
-                peer,
-              };
-              peersRef.current.push(newPeerObj);
-              
-              setPeers((prevPeers) => {
-                const isDuplicate = prevPeers.some(p => p.peerID === callerID);
-                if (isDuplicate) {
-                  console.warn('Duplicate peer detected in state, ignoring:', callerID);
-                  return prevPeers;
-                }
-                return [...prevPeers, newPeerObj];
-              });
-            } catch (err) {
-              console.error('Error creating peer:', err);
-            }
-          }
-        };
-
-        const handleUserLeft = (socketId) => {
-          console.log('User left:', socketId);
-          
-          const peerObj = peersRef.current.find((p) => p.peerID === socketId);
-          if (peerObj) {
-            peerObj.peer.destroy();
-          }
-          const updatedPeers = peersRef.current.filter((p) => p.peerID !== socketId);
-          peersRef.current = updatedPeers;
-          setPeers(updatedPeers);
-          setRaisedHandsMap((prev) => {
-            if (!prev[socketId]) return prev;
-            const next = { ...prev };
-            delete next[socketId];
-            return next;
-          });
-          setParticipantNames((prev) => {
-            if (!prev[socketId]) return prev;
-            const next = { ...prev };
-            delete next[socketId];
-            return next;
-          });
-          setReactionsBySocket((prev) => {
-            if (!prev[socketId]) return prev;
-            const next = { ...prev };
-            delete next[socketId];
-            return next;
-          });
-        };
-
-        const handleChatMessage = (data, sender, socketIdSender) => {
-          setMessages((prevMessages) => [
-            ...prevMessages,
-            { 
-              data, 
-              sender, 
-              isSelf: socketIdSender === socketRef.current.id,
-              timestamp: new Date().toISOString()
-            },
-          ]);
-        };
-
-        const handleExistingMessages = (existingMessages) => {
-          if (existingMessages && existingMessages.length > 0) {
-            setMessages(existingMessages.map(msg => ({
-              data: msg.data,
-              sender: msg.sender,
-              isSelf: msg['socket-id-sender'] === socketRef.current.id,
-              timestamp: msg.timestamp
-            })));
-          }
-        };
-
-        const handleSocketError = (errorMsg) => {
-          console.error('Socket error:', errorMsg);
-          const raw = errorMsg?.code || errorMsg?.message || '';
-          const translated = translateErrorMessage(raw, i18n.t, 'meeting:errors.genericError');
-          if (
-            errorMsg?.code === 'MEETING_PRIVATE' ||
-            errorMsg?.code === 'MEETING_GRANT_EXPIRED' ||
-            errorMsg?.requiresPassword
-          ) {
-            try {
-              sessionStorage.removeItem(`apna_meeting_grant_${normalizedMeetingId}`);
-            } catch {}
-            accessGrantRef.current = null;
-            hasJoinedRef.current = false;
-            setPasswordError(translated);
-            setNeedsPassword(true);
-            setConnectionStatus('password_required');
-            return;
-          }
-          setError(translated);
-        };
-
-        // ==================== TRANSCRIPT EVENT HANDLERS ====================
-        
-        const handleTranscriptStarted = (data) => {
-          console.log('✓ Transcript started:', data);
-          setIsTranscribing(true);
-          setShowTranscriptPanel(true);
-          setTranscriptError('');
-        };
-
-        const handleTranscriptSegment = (data) => {
-          console.log('📝 New transcript segment:', data.segment);
-          if (data.segment) {
-            setTranscriptSegments(prev => [...prev, data.segment]);
-          }
-        };
-
-        const handleTranscriptStopped = (data) => {
-          console.log('✓ Transcript stopped:', data);
-          setIsTranscribing(false);
-        };
-
-        // ==================== RAISE HAND & REACTIONS HANDLERS ====================
-
-        const handleRoomState = (data) => {
-          if (!data || typeof data !== 'object') return;
-          if (Array.isArray(data.participants)) {
-            const nextNames = {};
-            data.participants.forEach((p) => {
-              if (p?.socketId && typeof p.username === 'string') {
-                nextNames[p.socketId] = p.username;
-              }
-            });
-            setParticipantNames(nextNames);
-          }
-          if (Array.isArray(data.raisedHands)) {
-            const nextHands = {};
-            data.raisedHands.forEach((h) => {
-              if (h?.socketId) {
-                nextHands[h.socketId] = h;
-              }
-            });
-            setRaisedHandsMap(nextHands);
-            setIsHandRaised(Boolean(socketRef.current?.id && nextHands[socketRef.current.id]));
-          }
-        };
-
-        const handleParticipantInfo = (data) => {
-          if (!data?.socketId || typeof data.username !== 'string') return;
-          setParticipantNames((prev) => ({ ...prev, [data.socketId]: data.username }));
-        };
-
-        const handleHandUpdated = (data) => {
-          if (!data || typeof data !== 'object' || !data.socketId) return;
-          if (Array.isArray(data.raisedHands)) {
-            const nextHands = {};
-            data.raisedHands.forEach((h) => {
-              if (h?.socketId) nextHands[h.socketId] = h;
-            });
-            setRaisedHandsMap(nextHands);
-          } else {
-            setRaisedHandsMap((prev) => {
-              const next = { ...prev };
-              if (data.raised) {
-                next[data.socketId] = { socketId: data.socketId, username: data.username, raisedAt: data.raisedAt };
-              } else {
-                delete next[data.socketId];
-              }
-              return next;
-            });
-          }
-          if (data.socketId === socketRef.current?.id) {
-            setIsHandRaised(Boolean(data.raised));
-          } else if (data.raised) {
-            const displayName = data.username || i18n.t('meeting:guest');
-            setHandNotification(i18n.t('meeting:handRaisedNotice', { name: displayName }));
-            if (handNotifTimerRef.current) clearTimeout(handNotifTimerRef.current);
-            handNotifTimerRef.current = setTimeout(() => {
-              setHandNotification('');
-              handNotifTimerRef.current = null;
-            }, 4000);
-          }
-        };
-
-        const handleEmojiReaction = (data) => {
-          if (!data?.socketId || !data?.emoji || !REACTION_EMOJIS.includes(data.emoji)) return;
-          const reactionId = data.id || `${data.socketId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-          const leftOffset = 20 + Math.floor(Math.random() * 60);
-          setReactionsBySocket((prev) => {
-            const existing = prev[data.socketId] || [];
-            const nextList = [...existing, { id: reactionId, emoji: data.emoji, leftOffset }].slice(-MAX_REACTIONS_PER_CARD);
-            return { ...prev, [data.socketId]: nextList };
-          });
-          const timer = setTimeout(() => {
-            reactionTimersRef.current.delete(timer);
-            setReactionsBySocket((prev) => {
-              const existing = prev[data.socketId];
-              if (!existing) return prev;
-              const filtered = existing.filter((item) => item.id !== reactionId);
-              if (filtered.length === 0) {
-                const next = { ...prev };
-                delete next[data.socketId];
-                return next;
-              }
-              return { ...prev, [data.socketId]: filtered };
-            });
-          }, REACTION_DURATION_MS);
-          reactionTimersRef.current.add(timer);
-        };
-
-        if (!isEffectActive || !socketRef.current) {
-          return;
-        }
-        socketRef.current.on('user-joined', handleUserJoined);
-        socketRef.current.on('signal', handleSignal);
-        socketRef.current.on('user-left', handleUserLeft);
-        socketRef.current.on('chat-message', handleChatMessage);
-        socketRef.current.on('existing-messages', handleExistingMessages);
-        socketRef.current.on('error', handleSocketError);
-        socketRef.current.on('transcript-started', handleTranscriptStarted);
-        socketRef.current.on('transcript-segment', handleTranscriptSegment);
-        socketRef.current.on('transcript-stopped', handleTranscriptStopped);
-        socketRef.current.on('room-state', handleRoomState);
-        socketRef.current.on('participant-info', handleParticipantInfo);
-        socketRef.current.on('hand-updated', handleHandUpdated);
-        socketRef.current.on('emoji-reaction', handleEmojiReaction);
-      } catch (error) {
-        if (!isEffectActive) return;
-        console.error('Error accessing media devices:', error);
-        mediaErrorRef.current = true;
-        setConnectionStatus('failed');
-        
-        let errorKey = 'meeting:errors.allowMedia';
-        if (error.name === 'NotAllowedError') {
-          errorKey = 'meeting:errors.permissionDenied';
-        } else if (error.name === 'NotFoundError') {
-          errorKey = 'meeting:errors.noDeviceFound';
-        } else if (error.name === 'NotReadableError') {
-          errorKey = 'meeting:errors.deviceInUse';
-        }
-        
-        setError(errorKey);
-      }
+      socketRef.current.on('meeting-joined', handleMeetingJoined);
+      socketRef.current.on('waiting-for-approval', handleWaitingForApproval);
+      socketRef.current.on('waiting-host-status', handleWaitingHostStatus);
+      socketRef.current.on('waiting-room-updated', handleWaitingRoomUpdated);
+      socketRef.current.on('join-approved', handleJoinApproved);
+      socketRef.current.on('join-rejected', handleJoinRejected);
+      socketRef.current.on('waiting-timeout', handleWaitingTimeout);
+      socketRef.current.on('user-joined', handleUserJoined);
+      socketRef.current.on('signal', handleSignal);
+      socketRef.current.on('user-left', handleUserLeft);
+      socketRef.current.on('chat-message', handleChatMessage);
+      socketRef.current.on('existing-messages', handleExistingMessages);
+      socketRef.current.on('error', handleSocketError);
+      socketRef.current.on('transcript-started', handleTranscriptStarted);
+      socketRef.current.on('transcript-segment', handleTranscriptSegment);
+      socketRef.current.on('transcript-stopped', handleTranscriptStopped);
+      socketRef.current.on('room-state', handleRoomState);
+      socketRef.current.on('participant-info', handleParticipantInfo);
+      socketRef.current.on('hand-updated', handleHandUpdated);
+      socketRef.current.on('emoji-reaction', handleEmojiReaction);
     };
 
     initializeMeeting();
@@ -1765,6 +1902,117 @@ const VideoMeet = () => {
     );
   }
 
+  const handleWaitingDecision = (requestSocketId, decision) => {
+    if (!socketRef.current || !socketRef.current.connected) return;
+    if (!requestSocketId || (decision !== 'approve' && decision !== 'reject')) return;
+    if (decisionInFlightRef.current.has(requestSocketId)) return;
+    decisionInFlightRef.current.add(requestSocketId);
+    setProcessingRequestIds((prev) => ({ ...prev, [requestSocketId]: decision }));
+    socketRef.current.emit('waiting-room-decision', { requestSocketId, decision });
+  };
+
+  const handleCancelWaiting = () => {
+    if (socketRef.current && socketRef.current.connected) {
+      socketRef.current.emit('cancel-waiting');
+      socketRef.current.disconnect();
+    }
+    navigate('/home');
+  };
+
+  const handleRequestAgain = () => {
+    setConnectionStatus('connecting');
+    setError('');
+    setAuthRevision((v) => v + 1);
+  };
+
+  if (connectionStatus === 'waiting' || connectionStatus === 'approved' || connectionStatus === 'rejected' || connectionStatus === 'timeout') {
+    const isWaiting = connectionStatus === 'waiting';
+    const isApproved = connectionStatus === 'approved';
+    const isRejected = connectionStatus === 'rejected';
+    const statusBadgeClass = isApproved
+      ? styles.waitingStatusApproved
+      : isRejected
+        ? styles.waitingStatusRejected
+        : connectionStatus === 'timeout'
+          ? styles.waitingStatusTimeout
+          : styles.waitingStatusPending;
+    const statusText = isApproved
+      ? t('meeting:waitingRoom.statusApproved')
+      : isRejected
+        ? t('meeting:waitingRoom.statusRejected')
+        : connectionStatus === 'timeout'
+          ? t('meeting:waitingRoom.statusTimeout')
+          : t('meeting:waitingRoom.statusWaiting');
+
+    return (
+      <div className={styles.videoContainer}>
+        <div className={styles.connectingContainer}>
+          <div className={styles.waitingCard}>
+            <img
+              src="/apna-logo.svg"
+              alt={t('common:appName')}
+              className={styles.waitingLogo}
+              onError={(e) => { e.target.style.display = 'none'; }}
+            />
+            <div className={styles.waitingIconWrap}>
+              {isWaiting && <div className={styles.spinner}></div>}
+              {isApproved && <span className={styles.waitingBigIcon} aria-hidden="true">✅</span>}
+              {isRejected && <span className={styles.waitingBigIcon} aria-hidden="true">🚫</span>}
+              {connectionStatus === 'timeout' && <span className={styles.waitingBigIcon} aria-hidden="true">⏳</span>}
+            </div>
+            <span className={`${styles.waitingStatusBadge} ${statusBadgeClass}`}>
+              {statusText}
+            </span>
+            <h2>
+              {isApproved
+                ? t('meeting:waitingRoom.approvedTitle')
+                : isRejected
+                  ? t('meeting:waitingRoom.rejectedTitle')
+                  : connectionStatus === 'timeout'
+                    ? t('meeting:waitingRoom.timeoutTitle')
+                    : t('meeting:waitingRoom.title')}
+            </h2>
+            <p className={styles.waitingSubtitle}>
+              {isApproved
+                ? t('meeting:waitingRoom.approvedSubtitle')
+                : isRejected
+                  ? t('meeting:waitingRoom.rejectedSubtitle')
+                  : connectionStatus === 'timeout'
+                    ? t('meeting:waitingRoom.timeoutSubtitle')
+                    : t('meeting:waitingRoom.subtitle')}
+            </p>
+            <div className={styles.waitingMeta}>
+              <span>{t('meeting:meetingIdLabel', { id: (meetingId || '').trim().toUpperCase() })}</span>
+              {user?.username && <span className={styles.waitingUserChip}>{user.username}</span>}
+              {isWaiting && (
+                <span className={waitingHostOnline ? styles.hostOnlineChip : styles.hostOfflineChip}>
+                  ● {waitingHostOnline ? t('meeting:waitingRoom.hostOnline') : t('meeting:waitingRoom.hostOffline')}
+                </span>
+              )}
+            </div>
+            <div className={styles.errorActions}>
+              {isWaiting && (
+                <button type="button" className={styles.btnSecondary} onClick={handleCancelWaiting}>
+                  {t('meeting:waitingRoom.cancelRequest')}
+                </button>
+              )}
+              {connectionStatus === 'timeout' && (
+                <button type="button" className={styles.btn} onClick={handleRequestAgain}>
+                  {t('meeting:waitingRoom.requestAgain')}
+                </button>
+              )}
+              {(isRejected || connectionStatus === 'timeout') && (
+                <button type="button" className={styles.btnSecondary} onClick={() => navigate('/home')}>
+                  {t('common:backToHome')}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (connectionStatus === 'connecting') {
     return (
       <div className={styles.videoContainer}>
@@ -1890,6 +2138,73 @@ const VideoMeet = () => {
           </button>
         </div>
         <div className={styles.headerActions}>
+          {isMeetingHost && pendingRequests.length > 0 && (
+            <div className={styles.waitingWrap} ref={waitingPanelRef}>
+              <button
+                type="button"
+                className={styles.waitingPillBtn}
+                onClick={() => {
+                  setShowWaitingPanel((prev) => {
+                    if (!prev) setWaitingNotif(null);
+                    return !prev;
+                  });
+                  setShowParticipants(false);
+                  setShowReactionPicker(false);
+                }}
+                aria-expanded={showWaitingPanel}
+              >
+                <span aria-hidden="true">⏳</span>
+                <span>{t('meeting:waitingRoom.pendingPill', { count: pendingRequests.length })}</span>
+              </button>
+              {showWaitingPanel && (
+                <div
+                  className={styles.waitingPopover}
+                  role="dialog"
+                  aria-label={t('meeting:waitingRoom.pendingTitle', { count: pendingRequests.length })}
+                >
+                  <div className={styles.participantsHeader}>
+                    <span>{t('meeting:waitingRoom.pendingTitle', { count: pendingRequests.length })}</span>
+                    <button type="button" onClick={() => setShowWaitingPanel(false)} aria-label={t('common:close')}>✕</button>
+                  </div>
+                  {pendingRequests.length === 0 ? (
+                    <div className={styles.waitingEmpty}>{t('meeting:waitingRoom.pendingEmpty')}</div>
+                  ) : (
+                    <ul className={styles.participantsList}>
+                      {pendingRequests.map((req) => {
+                        const busy = Boolean(processingRequestIds[req.socketId]);
+                        return (
+                          <li key={req.socketId} className={styles.waitingRow}>
+                            <div className={styles.waitingRowInfo}>
+                              <span className={styles.participantRowName}>{req.username}</span>
+                              <span className={styles.waitingRowStatus}>{t('meeting:waitingRoom.statusWaiting')}</span>
+                            </div>
+                            <div className={styles.waitingRowActions}>
+                              <button
+                                type="button"
+                                className={styles.approveBtn}
+                                disabled={busy}
+                                onClick={() => handleWaitingDecision(req.socketId, 'approve')}
+                              >
+                                {t('meeting:waitingRoom.approve')}
+                              </button>
+                              <button
+                                type="button"
+                                className={styles.rejectBtn}
+                                disabled={busy}
+                                onClick={() => handleWaitingDecision(req.socketId, 'reject')}
+                              >
+                                {t('meeting:waitingRoom.reject')}
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <LanguageSelector variant="dark" compact />
           <button
             type="button"
@@ -1938,6 +2253,42 @@ const VideoMeet = () => {
       {handNotification && (
         <div className={styles.notificationBar}>
           <ErrorMessage message={`✋ ${handNotification}`} type="info" onClose={() => setHandNotification('')} />
+        </div>
+      )}
+
+      {isMeetingHost && waitingNotif && !showWaitingPanel && (
+        <div className={styles.notificationBar}>
+          <div className={styles.waitingToast} role="alert">
+            <span className={styles.waitingToastText}>
+              ⏳ {t('meeting:waitingRoom.requestNotice', { name: waitingNotif.username })}
+            </span>
+            <div className={styles.waitingRowActions}>
+              <button
+                type="button"
+                className={styles.approveBtn}
+                disabled={Boolean(processingRequestIds[waitingNotif.socketId])}
+                onClick={() => handleWaitingDecision(waitingNotif.socketId, 'approve')}
+              >
+                {t('meeting:waitingRoom.approve')}
+              </button>
+              <button
+                type="button"
+                className={styles.rejectBtn}
+                disabled={Boolean(processingRequestIds[waitingNotif.socketId])}
+                onClick={() => handleWaitingDecision(waitingNotif.socketId, 'reject')}
+              >
+                {t('meeting:waitingRoom.reject')}
+              </button>
+              <button
+                type="button"
+                className={styles.waitingToastClose}
+                onClick={() => setWaitingNotif(null)}
+                aria-label={t('common:close')}
+              >
+                ✕
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
