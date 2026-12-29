@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
 import ErrorMessage from '../components/ErrorMessage';
-import LanguageSelector from '../components/LanguageSelector';
 import '../styles/authentication.css';
 
 const Authentication = () => {
@@ -135,9 +134,6 @@ const Authentication = () => {
   return (
     <div className="auth-container">
       <div className="auth-box">
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '12px' }}>
-          <LanguageSelector variant="light" compact />
-        </div>
         <div className="auth-header">
           <img src="/apna-logo.svg" alt={t('common:appName')} className="auth-logo" onError={(e) => { e.target.style.display = 'none'; }} />
           <h2>{isLogin ? t('auth:welcomeBack') : t('auth:createAccount')}</h2>
