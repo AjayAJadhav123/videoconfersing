@@ -14,13 +14,20 @@ let connections = {};
 let socketToRoom = {};
 let messages = {};
 let timeOnline = {};
+let raisedHands = {};
+let roomParticipants = {};
 const MAX_ROOM_MESSAGES = 500;
+const ALLOWED_REACTION_EMOJIS = new Set([
+    '👍', '❤️', '😂', '👏', '🎉', '🔥', '🙌', '😍', '😢', '💯', '🚀'
+]);
 
 // Rate limiting configuration
 const RATE_LIMITS = {
     'join-call': parseInt(process.env.SOCKET_RATE_LIMIT_JOIN) || 5,     // 5 per minute
     'signal': parseInt(process.env.SOCKET_RATE_LIMIT_SIGNAL) || 120,    // 120 per minute
-    'chat-message': parseInt(process.env.SOCKET_RATE_LIMIT_CHAT) || 30  // 30 per minute
+    'chat-message': parseInt(process.env.SOCKET_RATE_LIMIT_CHAT) || 30, // 30 per minute
+    'raise-hand': parseInt(process.env.SOCKET_RATE_LIMIT_HAND) || 20,   // 20 per minute
+    'emoji-reaction': parseInt(process.env.SOCKET_RATE_LIMIT_REACTION) || 20 // 20 per minute
 };
 
 const RATE_WINDOW_MS = 60000; // 1 minute
@@ -287,6 +294,17 @@ export const connectToSocket = (server) => {
 
                 connections[meetingCode].push(socket.id);
                 socketToRoom[socket.id] = meetingCode;
+                if (!roomParticipants[meetingCode]) {
+                    roomParticipants[meetingCode] = {};
+                }
+                const joinedUsername = sanitizeString(socket.username || socket.name || "User") || "User";
+                roomParticipants[meetingCode][socket.id] = {
+                    socketId: socket.id,
+                    username: joinedUsername
+                };
+                if (!raisedHands[meetingCode]) {
+                    raisedHands[meetingCode] = {};
+                }
                 console.log(`✓ User ${socket.username} (${socket.id}) joined meeting ${meetingCode}, total: ${connections[meetingCode].length}/${maxParticipants}, isHost: ${isHost}`);
 
                 // Notify ONLY OTHER participants about the new user (exclude the joining user)
@@ -300,6 +318,10 @@ export const connectToSocket = (server) => {
                             socket.id,
                             connections[meetingCode]
                         );
+                        io.to(participantId).emit("participant-info", {
+                            socketId: socket.id,
+                            username: joinedUsername
+                        });
                     }
                 }
 
@@ -307,6 +329,12 @@ export const connectToSocket = (server) => {
                 if (messages[meetingCode]) {
                     socket.emit("existing-messages", messages[meetingCode]);
                 }
+
+                // Send current room participant identities and raised-hand state to joining user
+                socket.emit("room-state", {
+                    participants: Object.values(roomParticipants[meetingCode]),
+                    raisedHands: Object.values(raisedHands[meetingCode])
+                });
 
                 // Send meeting info to the user
                 socket.emit("meeting-joined", {
@@ -429,6 +457,105 @@ export const connectToSocket = (server) => {
             }
         });
 
+        // Raise Hand - Room-scoped, server-authenticated participant identity
+        socket.on("raise-hand", (payload) => {
+            const rateCheck = checkRateLimit(socket.id, 'raise-hand');
+            if (!rateCheck.allowed) {
+                socket.emit("error", {
+                    message: `Rate limit exceeded. Please wait ${rateCheck.resetIn} seconds.`,
+                    code: "RATE_LIMIT_EXCEEDED"
+                });
+                return;
+            }
+
+            if (!socket.userId) {
+                socket.emit("error", { message: "Unauthorized: Authentication required" });
+                return;
+            }
+
+            if (!payload || typeof payload.raised !== "boolean") {
+                socket.emit("error", { message: "Invalid raise-hand payload" });
+                return;
+            }
+
+            const matchingRoom = socketToRoom[socket.id];
+            if (!matchingRoom || !connections[matchingRoom]?.includes(socket.id)) {
+                socket.emit("error", { message: "You are not in a meeting room" });
+                return;
+            }
+
+            if (!raisedHands[matchingRoom]) {
+                raisedHands[matchingRoom] = {};
+            }
+
+            const currentlyRaised = Boolean(raisedHands[matchingRoom][socket.id]);
+            if (currentlyRaised === payload.raised) {
+                return; // Prevent duplicate events and redundant broadcasts
+            }
+
+            const safeUsername = sanitizeString(socket.username || socket.name || "User") || "User";
+            const raisedAt = payload.raised ? new Date().toISOString() : null;
+
+            if (payload.raised) {
+                raisedHands[matchingRoom][socket.id] = {
+                    socketId: socket.id,
+                    username: safeUsername,
+                    raisedAt
+                };
+            } else {
+                delete raisedHands[matchingRoom][socket.id];
+            }
+
+            const snapshot = Object.values(raisedHands[matchingRoom]);
+            connections[matchingRoom].forEach((participantId) => {
+                io.to(participantId).emit("hand-updated", {
+                    socketId: socket.id,
+                    username: safeUsername,
+                    raised: payload.raised,
+                    raisedAt,
+                    raisedHands: snapshot
+                });
+            });
+        });
+
+        // Live Emoji Reaction - Room-scoped, allowlisted emoji, server-authenticated identity
+        socket.on("emoji-reaction", (payload) => {
+            const rateCheck = checkRateLimit(socket.id, 'emoji-reaction');
+            if (!rateCheck.allowed) {
+                return; // Silently throttle excessive reaction bursts
+            }
+
+            if (!socket.userId) {
+                socket.emit("error", { message: "Unauthorized: Authentication required" });
+                return;
+            }
+
+            const emoji = payload?.emoji;
+            if (typeof emoji !== "string" || !ALLOWED_REACTION_EMOJIS.has(emoji)) {
+                socket.emit("error", { message: "Invalid reaction emoji" });
+                return;
+            }
+
+            const matchingRoom = socketToRoom[socket.id];
+            if (!matchingRoom || !connections[matchingRoom]?.includes(socket.id)) {
+                socket.emit("error", { message: "You are not in a meeting room" });
+                return;
+            }
+
+            const safeUsername = sanitizeString(socket.username || socket.name || "User") || "User";
+            const reactionEvent = {
+                id: `${socket.id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                socketId: socket.id,
+                username: safeUsername,
+                emoji,
+                timestamp: new Date().toISOString()
+            };
+
+            connections[matchingRoom].forEach((participantId) => {
+                io.to(participantId).emit("emoji-reaction", reactionEvent);
+            });
+        });
+
         // Disconnect - Enhanced cleanup with meeting state management
         socket.on("disconnect", async () => {
             console.log("User disconnected:", socket.id);
@@ -459,10 +586,33 @@ export const connectToSocket = (server) => {
                     const index = roomValue.indexOf(socket.id);
                     roomValue.splice(index, 1);
 
+                    // Clean up participant metadata and auto-lower raised hand
+                    const leavingName = roomParticipants[roomKey]?.[socket.id]?.username
+                        || sanitizeString(socket.username || socket.name || "User")
+                        || "User";
+                    if (roomParticipants[roomKey]) {
+                        delete roomParticipants[roomKey][socket.id];
+                    }
+                    if (raisedHands[roomKey]?.[socket.id]) {
+                        delete raisedHands[roomKey][socket.id];
+                        const snapshot = Object.values(raisedHands[roomKey]);
+                        for (let a = 0; a < roomValue.length; a++) {
+                            io.to(roomValue[a]).emit("hand-updated", {
+                                socketId: socket.id,
+                                username: leavingName,
+                                raised: false,
+                                raisedAt: null,
+                                raisedHands: snapshot
+                            });
+                        }
+                    }
+
                     // Clean up empty rooms
                     if (roomValue.length === 0) {
                         delete connections[roomKey];
                         delete messages[roomKey];
+                        delete raisedHands[roomKey];
+                        delete roomParticipants[roomKey];
                         console.log(`Room ${roomKey} is now empty and removed`);
                         
                         try {

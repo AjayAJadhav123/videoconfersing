@@ -22,6 +22,12 @@ const DEFAULT_ICE_SERVERS = {
   iceCandidatePoolSize: 10,
 };
 
+const REACTION_EMOJIS = ['👍', '❤️', '😂', '👏', '🎉', '🔥', '🙌', '😍', '😢', '💯', '🚀'];
+const REACTION_DURATION_MS = 2600;
+const REACTION_COOLDOWN_MS = 600;
+const HAND_TOGGLE_DEBOUNCE_MS = 400;
+const MAX_REACTIONS_PER_CARD = 5;
+
 const getScreenShareCapability = () => {
   const nav = typeof navigator !== 'undefined' ? navigator : null;
   const ua = nav?.userAgent || '';
@@ -114,6 +120,46 @@ const VideoMeet = () => {
   const [passwordError, setPasswordError] = useState('');
   const [isVerifyingPassword, setIsVerifyingPassword] = useState(false);
   const [authRevision, setAuthRevision] = useState(0);
+  const [isHandRaised, setIsHandRaised] = useState(false);
+  const [raisedHandsMap, setRaisedHandsMap] = useState({});
+  const [participantNames, setParticipantNames] = useState({});
+  const [showParticipants, setShowParticipants] = useState(false);
+  const [handNotification, setHandNotification] = useState('');
+  const [showReactionPicker, setShowReactionPicker] = useState(false);
+  const [reactionsBySocket, setReactionsBySocket] = useState({});
+  const reactionTimersRef = useRef(new Set());
+  const handNotifTimerRef = useRef(null);
+  const lastReactionSentRef = useRef(0);
+  const lastHandToggleRef = useRef(0);
+  const reactionPickerRef = useRef(null);
+  const participantsPopoverRef = useRef(null);
+
+  // Close reaction picker and participants popover on outside click or Escape
+  useEffect(() => {
+    if (!showReactionPicker && !showParticipants) return;
+    const handleOutsideClick = (event) => {
+      if (showReactionPicker && reactionPickerRef.current && !reactionPickerRef.current.contains(event.target)) {
+        setShowReactionPicker(false);
+      }
+      if (showParticipants && participantsPopoverRef.current && !participantsPopoverRef.current.contains(event.target)) {
+        setShowParticipants(false);
+      }
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setShowReactionPicker(false);
+        setShowParticipants(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('touchstart', handleOutsideClick, { passive: true });
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('touchstart', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showReactionPicker, showParticipants]);
 
   // Always keep local preview attached to camera stream so sharing never mirrors inside local tile
   useEffect(() => {
@@ -167,6 +213,7 @@ const VideoMeet = () => {
     );
 
     const requestAbortController = new AbortController();
+    const reactionTimers = reactionTimersRef.current;
     let iceTimeout = null;
 
     const getUserMediaWithFallback = async () => {
@@ -485,6 +532,24 @@ const VideoMeet = () => {
           const updatedPeers = peersRef.current.filter((p) => p.peerID !== socketId);
           peersRef.current = updatedPeers;
           setPeers(updatedPeers);
+          setRaisedHandsMap((prev) => {
+            if (!prev[socketId]) return prev;
+            const next = { ...prev };
+            delete next[socketId];
+            return next;
+          });
+          setParticipantNames((prev) => {
+            if (!prev[socketId]) return prev;
+            const next = { ...prev };
+            delete next[socketId];
+            return next;
+          });
+          setReactionsBySocket((prev) => {
+            if (!prev[socketId]) return prev;
+            const next = { ...prev };
+            delete next[socketId];
+            return next;
+          });
         };
 
         const handleChatMessage = (data, sender, socketIdSender) => {
@@ -553,6 +618,94 @@ const VideoMeet = () => {
           setIsTranscribing(false);
         };
 
+        // ==================== RAISE HAND & REACTIONS HANDLERS ====================
+
+        const handleRoomState = (data) => {
+          if (!data || typeof data !== 'object') return;
+          if (Array.isArray(data.participants)) {
+            const nextNames = {};
+            data.participants.forEach((p) => {
+              if (p?.socketId && typeof p.username === 'string') {
+                nextNames[p.socketId] = p.username;
+              }
+            });
+            setParticipantNames(nextNames);
+          }
+          if (Array.isArray(data.raisedHands)) {
+            const nextHands = {};
+            data.raisedHands.forEach((h) => {
+              if (h?.socketId) {
+                nextHands[h.socketId] = h;
+              }
+            });
+            setRaisedHandsMap(nextHands);
+            setIsHandRaised(Boolean(socketRef.current?.id && nextHands[socketRef.current.id]));
+          }
+        };
+
+        const handleParticipantInfo = (data) => {
+          if (!data?.socketId || typeof data.username !== 'string') return;
+          setParticipantNames((prev) => ({ ...prev, [data.socketId]: data.username }));
+        };
+
+        const handleHandUpdated = (data) => {
+          if (!data || typeof data !== 'object' || !data.socketId) return;
+          if (Array.isArray(data.raisedHands)) {
+            const nextHands = {};
+            data.raisedHands.forEach((h) => {
+              if (h?.socketId) nextHands[h.socketId] = h;
+            });
+            setRaisedHandsMap(nextHands);
+          } else {
+            setRaisedHandsMap((prev) => {
+              const next = { ...prev };
+              if (data.raised) {
+                next[data.socketId] = { socketId: data.socketId, username: data.username, raisedAt: data.raisedAt };
+              } else {
+                delete next[data.socketId];
+              }
+              return next;
+            });
+          }
+          if (data.socketId === socketRef.current?.id) {
+            setIsHandRaised(Boolean(data.raised));
+          } else if (data.raised) {
+            const displayName = data.username || i18n.t('meeting:guest');
+            setHandNotification(i18n.t('meeting:handRaisedNotice', { name: displayName }));
+            if (handNotifTimerRef.current) clearTimeout(handNotifTimerRef.current);
+            handNotifTimerRef.current = setTimeout(() => {
+              setHandNotification('');
+              handNotifTimerRef.current = null;
+            }, 4000);
+          }
+        };
+
+        const handleEmojiReaction = (data) => {
+          if (!data?.socketId || !data?.emoji || !REACTION_EMOJIS.includes(data.emoji)) return;
+          const reactionId = data.id || `${data.socketId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+          const leftOffset = 20 + Math.floor(Math.random() * 60);
+          setReactionsBySocket((prev) => {
+            const existing = prev[data.socketId] || [];
+            const nextList = [...existing, { id: reactionId, emoji: data.emoji, leftOffset }].slice(-MAX_REACTIONS_PER_CARD);
+            return { ...prev, [data.socketId]: nextList };
+          });
+          const timer = setTimeout(() => {
+            reactionTimersRef.current.delete(timer);
+            setReactionsBySocket((prev) => {
+              const existing = prev[data.socketId];
+              if (!existing) return prev;
+              const filtered = existing.filter((item) => item.id !== reactionId);
+              if (filtered.length === 0) {
+                const next = { ...prev };
+                delete next[data.socketId];
+                return next;
+              }
+              return { ...prev, [data.socketId]: filtered };
+            });
+          }, REACTION_DURATION_MS);
+          reactionTimersRef.current.add(timer);
+        };
+
         if (!isEffectActive || !socketRef.current) {
           return;
         }
@@ -565,6 +718,10 @@ const VideoMeet = () => {
         socketRef.current.on('transcript-started', handleTranscriptStarted);
         socketRef.current.on('transcript-segment', handleTranscriptSegment);
         socketRef.current.on('transcript-stopped', handleTranscriptStopped);
+        socketRef.current.on('room-state', handleRoomState);
+        socketRef.current.on('participant-info', handleParticipantInfo);
+        socketRef.current.on('hand-updated', handleHandUpdated);
+        socketRef.current.on('emoji-reaction', handleEmojiReaction);
       } catch (error) {
         if (!isEffectActive) return;
         console.error('Error accessing media devices:', error);
@@ -638,6 +795,12 @@ const VideoMeet = () => {
         socketRef.current.removeAllListeners();
         socketRef.current.disconnect();
         socketRef.current = null;
+      }
+      reactionTimers.forEach((timer) => clearTimeout(timer));
+      reactionTimers.clear();
+      if (handNotifTimerRef.current) {
+        clearTimeout(handNotifTimerRef.current);
+        handNotifTimerRef.current = null;
       }
       hasJoinedRef.current = false;
       
@@ -1195,6 +1358,25 @@ const VideoMeet = () => {
     }
   };
 
+  const toggleRaiseHand = () => {
+    if (!socketRef.current || !socketRef.current.connected) return;
+    const now = Date.now();
+    if (now - lastHandToggleRef.current < HAND_TOGGLE_DEBOUNCE_MS) return;
+    lastHandToggleRef.current = now;
+    const nextRaised = !isHandRaised;
+    socketRef.current.emit('raise-hand', { raised: nextRaised });
+  };
+
+  const sendReaction = (emoji) => {
+    if (!socketRef.current || !socketRef.current.connected) return;
+    if (!REACTION_EMOJIS.includes(emoji)) return;
+    const now = Date.now();
+    if (now - lastReactionSentRef.current < REACTION_COOLDOWN_MS) return;
+    lastReactionSentRef.current = now;
+    socketRef.current.emit('emoji-reaction', { emoji });
+    setShowReactionPicker(false);
+  };
+
   const leaveMeeting = () => {
     console.log('Leaving meeting...');
     
@@ -1624,14 +1806,85 @@ const VideoMeet = () => {
     );
   }
 
+  const selfSocketId = socketRef.current?.id || 'self';
+  const raisedHandCount = Object.keys(raisedHandsMap).length;
+  const knownPeerIds = new Set(peers.map((p) => p.peerID));
+  const extraSocketIds = Array.from(new Set([...Object.keys(participantNames), ...Object.keys(raisedHandsMap)]))
+    .filter((id) => id && id !== selfSocketId && !knownPeerIds.has(id));
+  const participantList = [
+    {
+      socketId: selfSocketId,
+      name: t('meeting:youLabel', { name: user?.username || t('meeting:guest') }),
+      isSelf: true,
+      handRaised: isHandRaised || Boolean(raisedHandsMap[selfSocketId]),
+      raisedAt: raisedHandsMap[selfSocketId]?.raisedAt || null,
+    },
+    ...peers.map((peer, index) => ({
+      socketId: peer.peerID,
+      name: participantNames[peer.peerID] || t('meeting:participantLabel', { index: index + 1 }),
+      isSelf: false,
+      handRaised: Boolean(raisedHandsMap[peer.peerID]),
+      raisedAt: raisedHandsMap[peer.peerID]?.raisedAt || null,
+    })),
+    ...extraSocketIds.map((socketId, idx) => ({
+      socketId,
+      name: participantNames[socketId] || raisedHandsMap[socketId]?.username || t('meeting:participantLabel', { index: peers.length + idx + 1 }),
+      isSelf: false,
+      handRaised: Boolean(raisedHandsMap[socketId]),
+      raisedAt: raisedHandsMap[socketId]?.raisedAt || null,
+    })),
+  ].sort((a, b) => {
+    if (a.handRaised !== b.handRaised) return a.handRaised ? -1 : 1;
+    if (a.handRaised && b.handRaised) {
+      return (a.raisedAt || '').localeCompare(b.raisedAt || '');
+    }
+    return a.isSelf ? -1 : b.isSelf ? 1 : 0;
+  });
+
   return (
     <div className={styles.videoContainer}>
       <div className={styles.header}>
         <div className={styles.meetingInfo}>
           <h2>{t('meeting:headerCode', { id: meetingId })}</h2>
-          <span className={styles.participantCount}>
-            👥 {t('meeting:participantCount', { count: peers.length + 1 })}
-          </span>
+          <div className={styles.participantsWrap} ref={participantsPopoverRef}>
+            <button
+              type="button"
+              className={`${styles.participantCount} ${raisedHandCount > 0 ? styles.participantCountRaised : ''}`}
+              onClick={() => {
+                setShowParticipants((prev) => !prev);
+                setShowReactionPicker(false);
+              }}
+              aria-expanded={showParticipants}
+              title={t('meeting:tooltips.participants')}
+            >
+              <span>👥 {t('meeting:participantCount', { count: peers.length + 1 })}</span>
+              {raisedHandCount > 0 && (
+                <span className={styles.raisedCountBadge} aria-label={t('meeting:statusHandRaised')}>
+                  ✋ {raisedHandCount}
+                </span>
+              )}
+            </button>
+            {showParticipants && (
+              <div className={styles.participantsPopover} role="dialog" aria-label={t('meeting:participantsTitle', { count: participantList.length })}>
+                <div className={styles.participantsHeader}>
+                  <span>{t('meeting:participantsTitle', { count: participantList.length })}</span>
+                  <button type="button" onClick={() => setShowParticipants(false)} aria-label={t('common:close')}>✕</button>
+                </div>
+                <ul className={styles.participantsList}>
+                  {participantList.map((p) => (
+                    <li key={p.socketId} className={styles.participantRow}>
+                      <span className={styles.participantRowName}>{p.name}</span>
+                      {p.handRaised && (
+                        <span className={styles.handListBadge} title={t('meeting:statusHandRaised')}>
+                          ✋
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
           <button className={styles.copyBtn} onClick={copyMeetingLink}>
             📋 {t('meeting:copyLink')}
           </button>
@@ -1682,13 +1935,19 @@ const VideoMeet = () => {
         </div>
       )}
 
+      {handNotification && (
+        <div className={styles.notificationBar}>
+          <ErrorMessage message={`✋ ${handNotification}`} type="info" onClose={() => setHandNotification('')} />
+        </div>
+      )}
+
       <div className={`${styles.videosContainer} ${showChat ? styles.videosWithChat : ''}`}>
         <div
           className={styles.videoGrid}
           data-count={peers.length + 1}
         >
           {/* User's own video */}
-          <div className={styles.videoWrapper}>
+          <div className={`${styles.videoWrapper} ${isHandRaised ? styles.handRaisedCard : ''}`}>
             {/* CRITICAL FIX: Always render the video element, never replace it with placeholder */}
             {/* When screenShare=true, the userVideoRef.srcObject will contain the display stream */}
             <video
@@ -1698,17 +1957,44 @@ const VideoMeet = () => {
               muted
               className={styles.video}
             />
+            {isHandRaised && (
+              <div className={styles.handBadgeOverlay} aria-label={t('meeting:statusHandRaised')}>
+                <span aria-hidden="true">✋</span>
+              </div>
+            )}
+            {(reactionsBySocket[selfSocketId]?.length > 0) && (
+              <div className={styles.reactionLayer} aria-hidden="true">
+                {reactionsBySocket[selfSocketId].map((item) => (
+                  <span
+                    key={item.id}
+                    className={styles.floatingReaction}
+                    style={{ left: `${item.leftOffset}%` }}
+                  >
+                    {item.emoji}
+                  </span>
+                ))}
+              </div>
+            )}
             <div className={styles.videoLabel}>
               <span className={styles.userName}>{t('meeting:youLabel', { name: user?.username || t('meeting:guest') })}</span>
               {!userVideoAudio.video && <span className={styles.statusBadge}>📷 {t('meeting:statusOff')}</span>}
               {!userVideoAudio.audio && <span className={styles.statusBadge}>🔇 {t('meeting:statusMuted')}</span>}
               {screenShare && <span className={styles.statusBadge}>🖥️ {t('meeting:statusSharing')}</span>}
+              {isHandRaised && <span className={`${styles.statusBadge} ${styles.handStatusBadge}`}>✋</span>}
             </div>
           </div>
 
           {/* Other participants' videos */}
           {peers.map((peer, index) => (
-            <Video key={peer.peerID} peer={peer.peer} peerID={peer.peerID} index={index} />
+            <Video
+              key={peer.peerID}
+              peer={peer.peer}
+              peerID={peer.peerID}
+              index={index}
+              displayName={participantNames[peer.peerID]}
+              isHandRaised={Boolean(raisedHandsMap[peer.peerID])}
+              reactions={reactionsBySocket[peer.peerID] || []}
+            />
           ))}
         </div>
 
@@ -1750,6 +2036,23 @@ const VideoMeet = () => {
         )}
       </div>
 
+      <div className={styles.controlsDock} ref={reactionPickerRef}>
+        {showReactionPicker && (
+          <div className={styles.reactionPicker} role="menu" aria-label={t('meeting:reactionPickerAria')}>
+            {REACTION_EMOJIS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                className={styles.reactionEmojiBtn}
+                onClick={() => sendReaction(emoji)}
+                aria-label={t('meeting:sendReactionAria', { emoji })}
+                role="menuitem"
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+        )}
       <div className={styles.controls}>
         <button
           className={`${styles.controlBtn} ${!userVideoAudio.audio ? styles.off : ''}`}
@@ -1793,10 +2096,40 @@ const VideoMeet = () => {
             {isScreenShareLoading ? t('meeting:controls.starting') : (screenShare ? t('meeting:controls.stopShare') : t('meeting:controls.shareScreen'))}
           </span>
         </button>
+
+        <button
+          type="button"
+          className={`${styles.controlBtn} ${isHandRaised ? styles.handActive : ''}`}
+          onClick={toggleRaiseHand}
+          aria-pressed={isHandRaised}
+          title={isHandRaised ? t('meeting:tooltips.lowerHand') : t('meeting:tooltips.raiseHand')}
+          aria-label={isHandRaised ? t('meeting:controls.lowerHand') : t('meeting:controls.raiseHand')}
+        >
+          <span className={styles.controlIcon}>✋</span>
+          <span className={styles.controlLabel}>{isHandRaised ? t('meeting:controls.lowerHand') : t('meeting:controls.raiseHand')}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`${styles.controlBtn} ${showReactionPicker ? styles.active : ''}`}
+          onClick={() => {
+            setShowReactionPicker((prev) => !prev);
+            setShowParticipants(false);
+          }}
+          aria-expanded={showReactionPicker}
+          title={t('meeting:tooltips.reactions')}
+          aria-label={t('meeting:controls.reactions')}
+        >
+          <span className={styles.controlIcon}>😊</span>
+          <span className={styles.controlLabel}>{t('meeting:controls.reactions')}</span>
+        </button>
         
         <button
           className={`${styles.controlBtn} ${showChat ? styles.active : ''}`}
-          onClick={() => setShowChat(!showChat)}
+          onClick={() => {
+            setShowChat(!showChat);
+            setShowReactionPicker(false);
+          }}
           title={t('meeting:tooltips.toggleChat')}
           aria-label={t('meeting:controls.chat')}
         >
@@ -1830,6 +2163,7 @@ const VideoMeet = () => {
           </button>
         )}
       </div>
+      </div>
 
       {/* Transcript Panel */}
       <TranscriptPanel
@@ -1850,7 +2184,7 @@ const VideoMeet = () => {
   );
 };
 
-const Video = React.memo(({ peer, peerID, index }) => {
+const Video = React.memo(({ peer, peerID, index, displayName, isHandRaised, reactions }) => {
   const { t } = useTranslation('meeting');
   const ref = useRef();
   const [isConnected, setIsConnected] = useState(false);
@@ -2023,7 +2357,7 @@ const Video = React.memo(({ peer, peerID, index }) => {
   }, [peer, peerID, index]);
 
   return (
-    <div className={styles.videoWrapper}>
+    <div className={`${styles.videoWrapper} ${isHandRaised ? styles.handRaisedCard : ''}`}>
       <video 
         ref={ref} 
         autoPlay 
@@ -2039,12 +2373,31 @@ const Video = React.memo(({ peer, peerID, index }) => {
           <span>{t('connectingPeer')}</span>
         </div>
       )}
+      {isHandRaised && (
+        <div className={styles.handBadgeOverlay} aria-label={t('statusHandRaised')}>
+          <span aria-hidden="true">✋</span>
+        </div>
+      )}
+      {reactions.length > 0 && (
+        <div className={styles.reactionLayer} aria-hidden="true">
+          {reactions.map((item) => (
+            <span
+              key={item.id}
+              className={styles.floatingReaction}
+              style={{ left: `${item.leftOffset}%` }}
+            >
+              {item.emoji}
+            </span>
+          ))}
+        </div>
+      )}
       <div className={styles.videoLabel}>
         <span className={styles.userName}>
           {isRemoteScreen
-            ? `📺 ${t('participantScreenLabel', { index: index + 1 })}`
-            : t('participantLabel', { index: index + 1 })}
+            ? `📺 ${displayName ? `${displayName} (${t('statusSharing')})` : t('participantScreenLabel', { index: index + 1 })}`
+            : (displayName || t('participantLabel', { index: index + 1 }))}
         </span>
+        {isHandRaised && <span className={`${styles.statusBadge} ${styles.handStatusBadge}`}>✋</span>}
       </div>
     </div>
   );
