@@ -22,7 +22,7 @@ let hostSockets = {};          // meetingCode -> Set(socketId)
 const approvedAdmissions = new Map(); // socketId -> { meetingCode, userId, expiresAt }
 const MAX_ROOM_MESSAGES = 500;
 const WAITING_ROOM_TIMEOUT_MS = parseInt(process.env.WAITING_ROOM_TIMEOUT_MS, 10) || 5 * 60 * 1000;
-const ADMISSION_TTL_MS = 60 * 1000;
+const ADMISSION_TTL_MS = parseInt(process.env.WAITING_ADMISSION_TTL_MS, 10) || 5 * 60 * 1000;
 const ALLOWED_REACTION_EMOJIS = new Set([
     '👍', '❤️', '😂', '👏', '🎉', '🔥', '🙌', '😍', '😢', '💯', '🚀'
 ]);
@@ -408,8 +408,6 @@ export const connectToSocket = (server) => {
                         return;
                     }
 
-                    // Consume single-use server admission before granting room access
-                    approvedAdmissions.delete(socket.id);
                     clearWaitingEntry(meetingCode, socket.id);
                 } else {
                     if (!hostSockets[meetingCode]) {
@@ -431,6 +429,11 @@ export const connectToSocket = (server) => {
                         code: "MEETING_FULL"
                     });
                     return;
+                }
+
+                // Consume single-use server admission only after DB save & capacity checks succeed
+                if (!isHost) {
+                    approvedAdmissions.delete(socket.id);
                 }
 
                 // Add to connections

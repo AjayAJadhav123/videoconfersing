@@ -143,6 +143,9 @@ const VideoMeet = () => {
   const decisionInFlightRef = useRef(new Set());
   const hasAdmittedRef = useRef(false);
   const mediaStartedRef = useRef(false);
+  const mediaPromiseRef = useRef(null);
+  const pendingSignalsRef = useRef([]);
+  const pendingJoinsRef = useRef([]);
   const knownWaitingIdsRef = useRef(new Set());
 
   // Close reaction picker, participants popover, and waiting room panel on outside click or Escape
@@ -207,6 +210,9 @@ const VideoMeet = () => {
     hasJoinedRef.current = false;
     hasAdmittedRef.current = false;
     mediaStartedRef.current = false;
+    mediaPromiseRef.current = null;
+    pendingSignalsRef.current = [];
+    pendingJoinsRef.current = [];
     mediaErrorRef.current = false;
     decisionInFlightRef.current.clear();
     knownWaitingIdsRef.current.clear();
@@ -362,45 +368,79 @@ const VideoMeet = () => {
         socketRef.current.emit('join-call', buildJoinPayload());
       };
 
-      const startMediaAndJoin = async () => {
+      const flushPendingWebRTC = () => {
+        if (!isEffectActive || !socketRef.current || !userStreamRef.current) return;
+        const queuedJoins = pendingJoinsRef.current.splice(0);
+        queuedJoins.forEach((socketId) => {
+          handleUserJoined(socketId, []);
+        });
+        const queuedSignals = pendingSignalsRef.current.splice(0);
+        queuedSignals.forEach(({ incomingSignal, callerID }) => {
+          handleSignal(incomingSignal, callerID);
+        });
+      };
+
+      const startMediaAndJoin = async ({ emitJoin = true } = {}) => {
         if (!isEffectActive || !socketRef.current) return;
-        if (mediaStartedRef.current && userStreamRef.current) {
-          emitJoinCall();
+        if (userStreamRef.current) {
+          if (userVideoRef.current && userVideoRef.current.srcObject !== userStreamRef.current) {
+            userVideoRef.current.srcObject = userStreamRef.current;
+            userVideoRef.current.play?.().catch(() => {});
+          }
+          flushPendingWebRTC();
+          if (emitJoin && socketRef.current.connected) {
+            emitJoinCall();
+          }
           return;
         }
-        mediaStartedRef.current = true;
+
+        if (!mediaPromiseRef.current) {
+          mediaStartedRef.current = true;
+          mediaPromiseRef.current = (async () => {
+            const stream = await getUserMediaWithFallback();
+            await iceConfigPromise;
+            if (!isEffectActive || !socketRef.current) {
+              stream.getTracks().forEach((track) => {
+                try { track.stop(); } catch (e) {}
+              });
+              return null;
+            }
+            userStreamRef.current = stream;
+            const videoTrack = stream.getVideoTracks()[0];
+
+            if (videoTrack) {
+              originalVideoTrackRef.current = videoTrack;
+              setUserVideoAudio((prev) => ({ ...prev, video: true }));
+            } else {
+              setUserVideoAudio((prev) => ({ ...prev, video: false }));
+              console.warn('⚠️ Running in audio-only mode (no video track available)');
+            }
+
+            if (userVideoRef.current) {
+              userVideoRef.current.srcObject = stream;
+              userVideoRef.current.play?.().catch(() => {});
+            }
+            return stream;
+          })().catch((mediaErr) => {
+            mediaStartedRef.current = false;
+            mediaPromiseRef.current = null;
+            throw mediaErr;
+          });
+        }
+
         try {
-          const stream = await getUserMediaWithFallback();
-          await iceConfigPromise;
-          if (!isEffectActive || !socketRef.current) {
-            stream.getTracks().forEach((track) => {
-              try { track.stop(); } catch (e) {}
-            });
-            return;
-          }
-          userStreamRef.current = stream;
-          const videoTrack = stream.getVideoTracks()[0];
-
-          if (videoTrack) {
-            originalVideoTrackRef.current = videoTrack;
-            setUserVideoAudio((prev) => ({ ...prev, video: true }));
-          } else {
-            setUserVideoAudio((prev) => ({ ...prev, video: false }));
-            console.warn('⚠️ Running in audio-only mode (no video track available)');
-          }
-
-          if (userVideoRef.current) {
-            userVideoRef.current.srcObject = stream;
-          }
-
-          if (socketRef.current.connected) {
+          const stream = await mediaPromiseRef.current;
+          if (!stream || !isEffectActive || !socketRef.current) return;
+          flushPendingWebRTC();
+          if (emitJoin && socketRef.current.connected) {
             emitJoinCall();
           }
         } catch (mediaErr) {
           if (!isEffectActive) return;
           console.error('Error accessing media devices:', mediaErr);
-          mediaStartedRef.current = false;
           mediaErrorRef.current = true;
+          pendingSignalsRef.current = [];
+          pendingJoinsRef.current = [];
           setConnectionStatus('failed');
 
           let errorKey = 'meeting:errors.allowMedia';
@@ -431,6 +471,8 @@ const VideoMeet = () => {
             } catch (e) {}
           });
           peersRef.current = [];
+          pendingSignalsRef.current = [];
+          pendingJoinsRef.current = [];
           setPeers([]);
           hasAdmittedRef.current = false;
           if (preflightIsHost) {
@@ -493,6 +535,13 @@ const VideoMeet = () => {
         if (!mediaErrorRef.current) {
           setConnectionStatus('connected');
           setError('');
+          // If server admitted directly without a prior join-approved event (e.g. rolling deploy),
+          // acquire local media immediately without re-emitting join-call so buffered signals flush cleanly.
+          if (!userStreamRef.current) {
+            startMediaAndJoin({ emitJoin: false });
+          } else {
+            flushPendingWebRTC();
+          }
         }
       };
 
@@ -548,6 +597,10 @@ const VideoMeet = () => {
         if (!isEffectActive) return;
         hasAdmittedRef.current = false;
         hasJoinedRef.current = false;
+        mediaStartedRef.current = false;
+        mediaPromiseRef.current = null;
+        pendingSignalsRef.current = [];
+        pendingJoinsRef.current = [];
         setConnectionStatus('rejected');
         setError('');
         if (userStreamRef.current) {
@@ -562,6 +615,8 @@ const VideoMeet = () => {
         if (!isEffectActive) return;
         hasAdmittedRef.current = false;
         hasJoinedRef.current = false;
+        pendingSignalsRef.current = [];
+        pendingJoinsRef.current = [];
         setConnectionStatus('timeout');
       };
 
@@ -581,7 +636,10 @@ const VideoMeet = () => {
         }
 
         if (!userStreamRef.current) {
-          console.warn('Local stream not ready yet, skipping premature peer create for:', socketId);
+          console.warn('Local stream not ready yet, buffering user-joined for:', socketId);
+          if (!pendingJoinsRef.current.includes(socketId)) {
+            pendingJoinsRef.current.push(socketId);
+          }
           return;
         }
 
@@ -630,7 +688,10 @@ const VideoMeet = () => {
           }
         } else {
           if (!userStreamRef.current) {
-            console.warn('Local stream not ready yet, ignoring signal from:', callerID);
+            console.warn('Local stream not ready yet, buffering signal from:', callerID);
+            if (pendingSignalsRef.current.length < 30) {
+              pendingSignalsRef.current.push({ incomingSignal, callerID });
+            }
             return;
           }
           try {
@@ -935,6 +996,9 @@ const VideoMeet = () => {
       }
       reactionTimers.forEach((timer) => clearTimeout(timer));
       reactionTimers.clear();
+      pendingSignalsRef.current = [];
+      pendingJoinsRef.current = [];
+      mediaPromiseRef.current = null;
       if (handNotifTimerRef.current) {
         clearTimeout(handNotifTimerRef.current);
         handNotifTimerRef.current = null;
