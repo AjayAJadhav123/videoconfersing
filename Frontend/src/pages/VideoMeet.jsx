@@ -68,7 +68,7 @@ const getScreenShareCapability = () => {
 const VideoMeet = () => {
   const { meetingId } = useParams();
   const navigate = useNavigate();
-  const { t } = useTranslation(['meeting', 'chat', 'transcription', 'errors', 'common', 'home']);
+  const { t } = useTranslation(['meeting', 'chat', 'transcription', 'chatbot', 'errors', 'common', 'home']);
   const { user, token, validateMeetingAccess } = useAuth();
 
   const [peers, setPeers] = useState([]);
@@ -1638,6 +1638,16 @@ const VideoMeet = () => {
         </div>
         <div className={styles.headerActions}>
           <LanguageSelector variant="dark" compact />
+          <button
+            type="button"
+            className={styles.aiBtn}
+            onClick={() => window.dispatchEvent(new CustomEvent('apna:toggle-chatbot'))}
+            aria-label={t('chatbot:openAria')}
+            title={t('chatbot:assistantName')}
+          >
+            <span aria-hidden="true">🤖</span>
+            <span>AI</span>
+          </button>
           <button className={styles.leaveBtn} onClick={leaveMeeting}>
             {t('meeting:leaveMeeting')}
           </button>

@@ -47,6 +47,22 @@ const FloatingChatbot = () => {
     }
   }, [isOpen, isMinimized]);
 
+  // Allow mobile meeting header AI button to open/toggle chatbot without floating over videos/controls
+  useEffect(() => {
+    const handleToggleEvent = () => {
+      setIsOpen((prev) => {
+        if (prev) {
+          setIsMinimized(false);
+          return false;
+        }
+        setIsMinimized(false);
+        return true;
+      });
+    };
+    window.addEventListener('apna:toggle-chatbot', handleToggleEvent);
+    return () => window.removeEventListener('apna:toggle-chatbot', handleToggleEvent);
+  }, []);
+
   const handleOpenChat = () => {
     setIsOpen(true);
     setIsMinimized(false);
