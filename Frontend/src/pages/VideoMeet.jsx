@@ -22,6 +22,49 @@ const DEFAULT_ICE_SERVERS = {
   iceCandidatePoolSize: 10,
 };
 
+const getScreenShareCapability = () => {
+  const nav = typeof navigator !== 'undefined' ? navigator : null;
+  const ua = nav?.userAgent || '';
+  const platform = nav?.platform || '';
+  const maxTouchPoints = nav?.maxTouchPoints || 0;
+
+  const isIOS = /iPad|iPhone|iPod/i.test(ua) || (/Macintosh/i.test(platform || ua) && maxTouchPoints > 1);
+  const isAndroid = /Android/i.test(ua);
+  const isMobile = isIOS || isAndroid || Boolean(nav?.userAgentData?.mobile);
+  const isDesktop = !isMobile;
+
+  const isSecure = typeof window === 'undefined' ? true : window.isSecureContext !== false;
+  const hasDisplayMedia = Boolean(nav?.mediaDevices && typeof nav.mediaDevices.getDisplayMedia === 'function');
+
+  const unsupportedKey = isIOS
+    ? 'meeting:errors.screenShareUnsupportedIOS'
+    : isAndroid
+      ? 'meeting:errors.screenShareUnsupportedAndroid'
+      : 'meeting:errors.screenShareUnsupported';
+
+  if (!hasDisplayMedia) {
+    return {
+      supported: false,
+      isIOS,
+      isAndroid,
+      isMobile,
+      isDesktop,
+      errorKey: !isSecure ? 'meeting:errors.screenShareInsecureContext' : unsupportedKey,
+      unsupportedKey,
+    };
+  }
+
+  return {
+    supported: true,
+    isIOS,
+    isAndroid,
+    isMobile,
+    isDesktop,
+    errorKey: '',
+    unsupportedKey,
+  };
+};
+
 const VideoMeet = () => {
   const { meetingId } = useParams();
   const navigate = useNavigate();
@@ -60,6 +103,7 @@ const VideoMeet = () => {
   const hasJoinedRef = useRef(false); // Persist join state across renders
   const isStoppingScreenShareRef = useRef(false); // Prevent race conditions
   const isStartingScreenShareRef = useRef(false); // Prevent duplicate getDisplayMedia calls
+  const isMountedRef = useRef(true);
   const mediaErrorRef = useRef(false); // Preserve terminal getUserMedia errors against late socket connect
   const iceServersRef = useRef(DEFAULT_ICE_SERVERS);
   const accessGrantRef = useRef(null);
@@ -72,6 +116,13 @@ const VideoMeet = () => {
   const [authRevision, setAuthRevision] = useState(0);
 
   // Always keep local preview attached to camera stream so sharing never mirrors inside local tile
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     if (connectionStatus === 'connected' && userVideoRef.current && userStreamRef.current) {
       if (userVideoRef.current.srcObject !== userStreamRef.current) {
@@ -571,6 +622,16 @@ const VideoMeet = () => {
         } catch (err) {
           console.error('Error stopping screen track:', err);
         }
+        screenTrackRef.current = null;
+      }
+
+      if (displayStreamRef.current) {
+        displayStreamRef.current.getTracks().forEach((track) => {
+          try {
+            track.stop();
+          } catch (err) {}
+        });
+        displayStreamRef.current = null;
       }
       
       if (socketRef.current) {
@@ -739,6 +800,13 @@ const VideoMeet = () => {
       return;
     }
 
+    // Check browser/device screen-sharing support before attempting capture
+    const capability = getScreenShareCapability();
+    if (!capability.supported) {
+      setError(capability.errorKey);
+      return;
+    }
+
     // Verify camera stream exists before requesting display media
     const originalVideoTrack = userStreamRef.current?.getVideoTracks()[0];
     if (!originalVideoTrack) {
@@ -780,32 +848,53 @@ const VideoMeet = () => {
     };
 
     try {
-      // Call getDisplayMedia immediately inside click handler, excluding current tab when supported
+      // Call getDisplayMedia immediately inside click handler.
+      // Mobile browsers receive minimal standard constraints to preserve user-gesture activation
+      // and avoid rejecting desktop-only capture hints (selfBrowserSurface/surfaceSwitching/systemAudio).
       let screenStream;
       try {
-        try {
+        if (capability.isMobile) {
           screenStream = await navigator.mediaDevices.getDisplayMedia({
             video: true,
             audio: false,
-            selfBrowserSurface: 'exclude',
-            surfaceSwitching: 'include',
-            systemAudio: 'exclude'
           });
-        } catch (constraintError) {
-          if (constraintError?.name === 'TypeError' || constraintError?.name === 'OverconstrainedError') {
+        } else {
+          try {
             screenStream = await navigator.mediaDevices.getDisplayMedia({
               video: true,
-              audio: false
+              audio: false,
+              selfBrowserSurface: 'exclude',
+              surfaceSwitching: 'include',
+              systemAudio: 'exclude',
             });
-          } else {
-            throw constraintError;
+          } catch (constraintError) {
+            if (
+              (constraintError?.name === 'TypeError' || constraintError?.name === 'OverconstrainedError') &&
+              typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+            ) {
+              screenStream = await navigator.mediaDevices.getDisplayMedia({
+                video: true,
+                audio: false,
+              });
+            } else {
+              throw constraintError;
+            }
           }
         }
       } catch (displayMediaError) {
-        if (displayMediaError.name === 'NotAllowedError' || displayMediaError.name === 'AbortError') {
+        const errName = displayMediaError?.name || '';
+        if (errName === 'AbortError') {
+          setError('meeting:errors.screenShareCancelled');
+        } else if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
           setError('meeting:errors.screenShareDenied');
-        } else if (displayMediaError.name === 'NotFoundError') {
+        } else if (errName === 'SecurityError') {
+          setError('meeting:errors.screenShareSecurity');
+        } else if (errName === 'NotSupportedError' || errName === 'TypeError') {
+          setError(capability.unsupportedKey);
+        } else if (errName === 'NotFoundError') {
           setError('meeting:errors.noScreenAvailable');
+        } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+          setError('meeting:errors.screenCaptureFailed');
         } else {
           setError('meeting:errors.screenShareFailed');
         }
@@ -813,10 +902,27 @@ const VideoMeet = () => {
         return;
       }
 
-      const screenTrack = screenStream.getVideoTracks()[0];
+      if (!isMountedRef.current) {
+        screenStream?.getTracks().forEach((t) => {
+          try { t.stop(); } catch {}
+        });
+        return;
+      }
+
+      // Discard any unexpected audio tracks returned despite audio: false
+      screenStream?.getAudioTracks().forEach((t) => {
+        try {
+          t.stop();
+          screenStream.removeTrack(t);
+        } catch {}
+      });
+
+      const screenTrack = screenStream?.getVideoTracks()[0];
       if (!screenTrack) {
         setError('meeting:errors.screenCaptureFailed');
-        screenStream?.getTracks().forEach(t => t.stop());
+        screenStream?.getTracks().forEach((t) => {
+          try { t.stop(); } catch {}
+        });
         return;
       }
 
@@ -900,7 +1006,7 @@ const VideoMeet = () => {
       setScreenShare(false);
       
       // Restore camera stream to local video element and all peers
-      if (originalVideoTrackRef.current && userStreamRef.current) {
+      if (originalVideoTrackRef.current && originalVideoTrackRef.current.readyState === 'live' && userStreamRef.current) {
         try {
           if (userVideoRef.current) {
             userVideoRef.current.srcObject = userStreamRef.current;
@@ -913,7 +1019,8 @@ const VideoMeet = () => {
               if (!pc) return;
               
               const senders = pc.getSenders();
-              const videoSender = senders.find(s => s.track?.kind === 'video');
+              const videoSender = senders.find(s => s.track?.kind === 'video')
+                || pc.getTransceivers().find(t => t.receiver?.track?.kind === 'video')?.sender;
               if (videoSender) {
                 await videoSender.replaceTrack(originalVideoTrackRef.current);
                 console.log(`Restored camera for peer ${peerID}`);
@@ -1009,21 +1116,23 @@ const VideoMeet = () => {
       }
 
       // Ensure userStreamRef.current holds the restored camera track
-      if (freshStreamUsed) {
-        originalVideoTrackRef.current = cameraTrack;
-        const currentVideoTracks = userStreamRef.current.getVideoTracks();
-        currentVideoTracks.forEach(track => {
-          userStreamRef.current.removeTrack(track);
-          if (track !== cameraTrack) {
-            try {
-              track.stop();
-            } catch (err) {}
-          }
-        });
-        userStreamRef.current.addTrack(cameraTrack);
-        console.log('Fresh camera track added to user stream');
-      } else if (!userStreamRef.current.getVideoTracks().includes(cameraTrack)) {
-        userStreamRef.current.addTrack(cameraTrack);
+      if (userStreamRef.current) {
+        if (freshStreamUsed) {
+          originalVideoTrackRef.current = cameraTrack;
+          const currentVideoTracks = userStreamRef.current.getVideoTracks();
+          currentVideoTracks.forEach(track => {
+            userStreamRef.current.removeTrack(track);
+            if (track !== cameraTrack) {
+              try {
+                track.stop();
+              } catch (err) {}
+            }
+          });
+          userStreamRef.current.addTrack(cameraTrack);
+          console.log('Fresh camera track added to user stream');
+        } else if (!userStreamRef.current.getVideoTracks().includes(cameraTrack)) {
+          userStreamRef.current.addTrack(cameraTrack);
+        }
       }
 
       // Update all peers synchronously to avoid race conditions
