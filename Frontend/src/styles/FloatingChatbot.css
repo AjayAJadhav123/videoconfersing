@@ -30,6 +30,16 @@
   transform: scale(0.95);
 }
 
+/* On meeting routes, the AI Assistant is launched from the in-flow header button
+   so it never overlaps the Chat Send button, chat panel, videos, or controls on any viewport. */
+.chatbot-launcher.chatbot-on-meeting {
+  display: none;
+}
+
+.chatbot-container.chatbot-on-meeting {
+  z-index: 1100;
+}
+
 .chatbot-badge {
   position: absolute;
   top: -4px;
